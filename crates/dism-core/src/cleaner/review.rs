@@ -5,7 +5,7 @@ use super::{
     SystemInfo, TargetKey,
 };
 use crate::drivers::compute_drivers_uncached;
-use crate::file_stamp::{delete_open_target, open_for_verification, TargetStamp};
+use crate::file_stamp::{delete_open_target, open_for_verification, single_link, TargetStamp};
 use crate::recycle_bin::{move_batch, RecycleRequest, Verified};
 use crate::systasks::compute_orphaned_installer_files_uncached;
 use crate::win_util::{has_reparse_point_in_ancestors, is_local_drive_path, pin_directory};
@@ -267,9 +267,7 @@ impl ReviewedCleanup {
                         )
                         .map_err(to_err)?;
                         let actual = TargetStamp::read(&file, false).map_err(to_err)?;
-                        if actual != stamp
-                            || (require_single_link && !super::developer::single_link(&file))
-                        {
+                        if actual != stamp || (require_single_link && !single_link(&file)) {
                             return Err(anyhow::Error::new(RecycleChangedError));
                         }
                         if modified_before.is_some() {
@@ -298,7 +296,7 @@ impl ReviewedCleanup {
             let Some(file) = verify_target(outcome, path, &stamp, false, access, sharing) else {
                 continue;
             };
-            if target.target.require_single_link && !super::developer::single_link(&file) {
+            if target.target.require_single_link && !single_link(&file) {
                 outcome.review.get_or_insert_default().skipped_changed += 1;
                 continue;
             }
@@ -407,7 +405,7 @@ fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Resu
         ));
     }
     let file = open_for_verification(path, directory, access, 0)?;
-    if target.require_single_link && !super::developer::single_link(&file) {
+    if target.require_single_link && !single_link(&file) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Shared cache file",

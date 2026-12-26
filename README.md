@@ -80,6 +80,18 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 切换页面时，空间分析和空间回收会保留已加载的结果及正在运行的扫描。主题和语言偏好会保存在浏览器中，首次使用时主题跟随系统设置。
 
+## 应用缓存
+
+在「空间回收」按名称搜索以下规则，退出对应应用后先预览文件。七条规则均为 L1，需要手动勾选。只处理至少 7 天未修改的单链接普通文件，保留目录、重解析点和近期文件。核对后又被占用、更改或新增硬链接的文件会跳过。
+
+| 规则 | 扫描范围 |
+| --- | --- |
+| `clean-098`、`clean-099` | NVIDIA 的 LocalLow 下 DXCache 和 Roaming 下 ComputeCache。清理后游戏或计算任务可能需要重新编译。 |
+| `clean-100` | Codex 桌面版在默认配置及 codex-browser-app 分区下的网页缓存。保留会话、插件、运行时和更新包。 |
+| `clean-101` 至 `clean-104` | Steam、百度网盘、小黑盒加速器、Unity Hub 的网页缓存。 |
+
+网页缓存只扫描指定应用下的 `Cache`、`Code Cache` 和 `GPUCache`，排除 Cookie、历史、登录信息和本地数据库等文件。清理后再次打开页面可能需要下载资源。
+
 ## 开发环境专项清理
 
 在「空间回收 → 开发环境」点击「扫描开发缓存」，按工具查看文件预览，手动勾选后先做 Dry Run，再核对并确认。专项与常规清理各自保留勾选，重新扫描会清空专项选择。专项扫描只计算下表六条规则，首页和健康报告仍使用全量扫描结果。
@@ -190,5 +202,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.4.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.4.1
 ```

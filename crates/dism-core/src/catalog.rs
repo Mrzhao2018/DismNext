@@ -559,6 +559,83 @@ fn validate_custom_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+// Check external catalogs against the same narrow targets as the shipped rules.
+// A profile parent, wildcard or query must never expand the set of eligible files.
+fn validate_app_cache_rule(rule: &CleanupRule) -> Result<()> {
+    const CODEX: &str = r"%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Roaming\Codex\web\Codex\Default";
+    const EXCLUSIONS: &[&str] = &[
+        "Cookies*",
+        "Login Data*",
+        "History*",
+        "Web Data*",
+        "IndexedDB",
+        "Local Storage",
+        "Session Storage",
+        "Sessions",
+        "Service Worker",
+        "Preferences",
+        "Secure Preferences",
+        "*.db*",
+        "*.sqlite*",
+        "*.ldb",
+    ];
+    let web = |profiles: &[&str]| {
+        profiles
+            .iter()
+            .flat_map(|profile| {
+                ["Cache", "Code Cache", "GPUCache"].map(|leaf| format!(r"{profile}\{leaf}"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let roots = match rule.id.as_str() {
+        "clean-098" => vec![r"%USERPROFILE%\AppData\LocalLow\NVIDIA\DXCache".into()],
+        "clean-099" => vec![r"%APPDATA%\NVIDIA\ComputeCache".into()],
+        "clean-100" => web(&[CODEX, &format!(r"{CODEX}\Partitions\codex-browser-app")]),
+        "clean-101" => web(&[r"%LOCALAPPDATA%\Steam\htmlcache\Default"]),
+        "clean-102" => web(&[r"%APPDATA%\baidunetdisk"]),
+        "clean-103" => web(&[r"%APPDATA%\heybox-acc-electron"]),
+        "clean-104" => web(&[r"%APPDATA%\UnityHub"]),
+        _ => {
+            ensure!(
+                rule.source != "app-cache",
+                "Unknown application cache rule {}",
+                rule.id
+            );
+            return Ok(());
+        }
+    };
+    ensure!(
+        rule.source == "app-cache" && rule.level == 1 && rule.scans.len() == 1,
+        "Expected a manual application cache rule for {}",
+        rule.id
+    );
+    let scan = &rule.scans[0];
+    let checks = match &scan.applicable {
+        Condition::Or { children } => children.as_slice(),
+        check => std::slice::from_ref(check),
+    };
+    ensure!(
+        checks.len() == roots.len()
+            && scan.actions.len() == roots.len()
+            && scan.named_applicables.is_empty(),
+        "Unexpected application cache scope for {}",
+        rule.id
+    );
+    for ((root, check), action) in roots.iter().zip(checks).zip(&scan.actions) {
+        ensure!(
+            matches!(check, Condition::FileExist { file_path, wow64: None } if file_path == root)
+                && matches!(action, Action::General {
+                    root_path, flags, id: None, queries, excluded, min_age_days: Some(7), directory_markers,
+                } if root_path == root && flags == "File" && queries.is_empty()
+                    && directory_markers.is_empty()
+                    && EXCLUSIONS.iter().all(|pattern| excluded.iter().any(|p| p == pattern))),
+            "Invalid application cache action for {} at {root}",
+            rule.id
+        );
+    }
+    Ok(())
+}
+
 fn validate_catalog_baseline(catalog: &Catalog) -> Result<()> {
     ensure!(
         catalog.schema_version == 1,
@@ -579,6 +656,7 @@ fn validate_catalog_baseline(catalog: &Catalog) -> Result<()> {
     // A scoped scan must never include a generic directory walk or a system
     // task, even when loading an explicit alternative catalog.
     for rule in &catalog.cleanup_rules {
+        validate_app_cache_rule(rule)?;
         let actions = rule.scans.iter().flat_map(|scan| &scan.actions);
         if rule.source == "developer-cache"
             || actions
@@ -711,6 +789,44 @@ mod tests {
     use crate::evaluator::has_balanced_inline_calls;
     use serde_json::Value;
     use std::collections::HashSet;
+
+    #[test]
+    fn application_caches_are_manual_and_restricted_to_named_cache_folders() {
+        let catalog = parse_embedded_catalog().unwrap();
+        validate_catalog_baseline(&catalog).unwrap();
+        let rules: Vec<_> = catalog
+            .cleanup_rules
+            .iter()
+            .filter(|r| r.source == "app-cache")
+            .collect();
+        assert_eq!(rules.len(), 7);
+        for (index, rule) in rules.iter().enumerate() {
+            assert_eq!(rule.id, format!("clean-{:03}", 98 + index));
+            assert!(rule.description.zh.contains("至少 7 天未修改"));
+            assert!(rule.description.en.contains("at least 7 days"));
+        }
+        let mut rule = rules[2].clone();
+        for (field, value) in [
+            (
+                "root_path",
+                serde_json::json!(r"%LOCALAPPDATA%\Packages\OpenAI.Codex_*"),
+            ),
+            ("flags", serde_json::json!("Directory|File")),
+            ("queries", serde_json::json!([r"..\History"])),
+            ("min_age_days", serde_json::json!(0)),
+            ("excluded", serde_json::json!([])),
+        ] {
+            let mut changed = serde_json::to_value(&rule).unwrap();
+            changed["scans"][0]["actions"][0][field] = value;
+            let invalid = serde_json::from_value(changed).unwrap();
+            assert!(validate_app_cache_rule(&invalid).is_err(), "{field}");
+        }
+        rule.level = 2;
+        assert!(validate_app_cache_rule(&rule).is_err());
+        rule.level = 1;
+        rule.id = "clean-000".into();
+        assert!(validate_app_cache_rule(&rule).is_err());
+    }
 
     #[test]
     fn developer_scope_is_manual_and_accepts_only_recognized_cache_actions() {

@@ -11,14 +11,10 @@ use crate::win_util::{
 };
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::os::windows::fs::MetadataExt;
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
-};
+use windows_sys::Win32::Storage::FileSystem::{FILE_LIST_DIRECTORY, FILE_SHARE_READ};
 
 const PROJECT_MARKERS: &[&str] = &[
     ".git",
@@ -146,12 +142,6 @@ fn roots_with(tool: DeveloperCache, get: impl Fn(&str) -> Option<OsString>) -> V
         }
     }
     found
-}
-
-pub(super) fn single_link(file: &File) -> bool {
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
-    ok != 0 && info.nNumberOfLinks == 1
 }
 
 fn hex(name: &str, length: usize) -> bool {
@@ -375,21 +365,7 @@ fn walk(
                     walk(tool, root, &path, admin, files, seen, budget);
                 }
             }
-            Entry::File => {
-                let sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-                let Ok(file) = open_for_verification(&path, false, 0, sharing) else {
-                    continue;
-                };
-                let Ok(meta) = file.metadata() else { continue };
-                if !meta.is_file()
-                    || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-                    || !single_link(&file)
-                {
-                    continue;
-                }
-                drop(file);
-                record_file_with_meta(&path, Some(&meta), files, seen, admin, budget);
-            }
+            Entry::File => record_file_with_meta(&path, None, files, seen, admin, budget),
         }
     }
 }
@@ -397,6 +373,7 @@ fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use DeveloperCache::*;
 

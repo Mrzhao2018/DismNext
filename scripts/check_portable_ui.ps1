@@ -162,6 +162,7 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
 }
 
 . (Join-Path $PSScriptRoot 'fixtures/developer_cache.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/app_cache.ps1')
 
 function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
     $api = "$BaseUrl/api/cleanup"
@@ -367,7 +368,10 @@ try {
     $start = [Diagnostics.ProcessStartInfo]::new($portable)
     $start.WorkingDirectory = $scratch
     $start.Environment['LOCALAPPDATA'] = $profileDir
-    if ($VerifyCleanup) { $developerFixture = New-DeveloperCacheFixture $start $profileDir }
+    if ($VerifyCleanup) {
+        $developerFixture = New-DeveloperCacheFixture $start $profileDir
+        $appFixture = New-AppCacheFixture $start $profileDir
+    }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
@@ -459,6 +463,7 @@ try {
         }
         Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
         Test-DeveloperCache $baseUrl $developerFixture
+        Test-AppCache $baseUrl $appFixture
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files

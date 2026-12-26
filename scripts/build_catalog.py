@@ -446,6 +446,71 @@ def parse_scope(scope_el: ET.Element | None, item_type: str, en_map: dict[str, s
         return {"kind": "combo", "dropdowns": dropdowns}
 
 
+def app_cache_rules() -> list[dict[str, Any]]:
+    """Keep stable IDs even when the legacy import omits newer shipped rules."""
+    rules = []
+    excluded = [
+        "Cookies*", "Login Data*", "History*", "Web Data*", "IndexedDB",
+        "Local Storage", "Session Storage", "Sessions", "Service Worker",
+        "Preferences", "Secure Preferences", "*.db*", "*.sqlite*", "*.ldb",
+    ]
+
+    def add(number: int, name: tuple[str, str], description: tuple[str, str],
+            warning: tuple[str, str], paths: list[str]) -> None:
+        checks = [{"type": "FileExist", "file_path": path, "wow64": None} for path in paths]
+        rules.append({
+            "id": f"clean-{number:03d}",
+            "name": {"zh": name[0], "en": name[1]},
+            "group": {"zh": "缓存文件", "en": "Cache Files"},
+            "description": {"zh": description[0], "en": description[1]},
+            "warning": {"zh": warning[0], "en": warning[1]},
+            "level": 1,
+            "work": None,
+            "source": "app-cache",
+            "scans": [{
+                "work": 1, "scan_type": None, "name_override": None,
+                "description_override": None, "warning_override": None,
+                "applicable": checks[0] if len(checks) == 1 else {"type": "Or", "children": checks},
+                "named_applicables": {},
+                "actions": [{
+                    "type": "General", "root_path": path, "flags": "File", "id": None,
+                    "queries": [], "excluded": excluded.copy(), "min_age_days": 7,
+                } for path in paths],
+                "rescan": False, "restart": None,
+            }],
+        })
+
+    add(98, ("NVIDIA DirectX 着色器缓存（LocalLow）", "NVIDIA DirectX shader cache (LocalLow)"),
+        ("清理当前用户 LocalLow 下 NVIDIA DXCache 中至少 7 天未修改的着色器缓存文件。",
+         "Removes NVIDIA DirectX shader cache files in LocalLow unchanged for at least 7 days."),
+        ("建议先退出游戏。下次运行时需要重新编译部分着色器，可能出现短暂卡顿。",
+         "Close games first. Recompiling shaders may cause brief stutters on the next launch."),
+        [r"%USERPROFILE%\AppData\LocalLow\NVIDIA\DXCache"])
+    add(99, ("NVIDIA CUDA 编译缓存（Roaming）", "NVIDIA CUDA compilation cache (Roaming)"),
+        ("清理当前用户 Roaming 下 NVIDIA ComputeCache 中至少 7 天未修改的编译缓存文件。",
+         "Removes NVIDIA ComputeCache files in Roaming unchanged for at least 7 days."),
+        ("建议先关闭使用 CUDA 的应用。下次运行时重新编译内核可能增加启动时间。",
+         "Close CUDA applications first. Recompiling kernels may slow down the next run."),
+        [r"%APPDATA%\NVIDIA\ComputeCache"])
+    # The package family is stable across MSIX version upgrades. Never expand a
+    # wildcard to other packages, browser partitions or the entire profile.
+    codex = r"%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Roaming\Codex\web\Codex\Default"
+    for number, zh, en, profiles in [
+        (100, "Codex 桌面版", "Codex desktop", [codex, codex + r"\Partitions\codex-browser-app"]),
+        (101, "Steam", "Steam", [r"%LOCALAPPDATA%\Steam\htmlcache\Default"]),
+        (102, "百度网盘", "Baidu Netdisk", [r"%APPDATA%\baidunetdisk"]),
+        (103, "小黑盒加速器", "Heybox Accelerator", [r"%APPDATA%\heybox-acc-electron"]),
+        (104, "Unity Hub", "Unity Hub", [r"%APPDATA%\UnityHub"]),
+    ]:
+        add(number, (f"{zh} 网页缓存", f"{en} web cache"),
+            (f"仅清理{zh}中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+             f"Removes {en} web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."),
+            ("建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+             "Quit the app first. Pages may download resources again the next time they open."),
+            [profile + "\\" + leaf for profile in profiles for leaf in ("Cache", "Code Cache", "GPUCache")])
+    return rules
+
+
 def build_catalog() -> dict[str, Any]:
     en_map = load_en_map(EN_XML)
     main_root = ET.parse(MAIN_XML).getroot()
@@ -739,6 +804,10 @@ def build_catalog() -> dict[str, Any]:
             }
         )
         idx += 1
+
+    if idx > 98:
+        raise ValueError("Legacy import would overlap the reserved application cache IDs")
+    cleanup_rules.extend(app_cache_rules())
 
     # 4. Append modern Windows 11 (23H2/24H2/25H2/26H2) optimization tweaks into matching groups
     def reg_ex(key: str, val: str, rtype: str | None = None, data: str | None = None) -> dict[str, Any]:

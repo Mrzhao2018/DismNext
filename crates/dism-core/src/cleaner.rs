@@ -2,6 +2,7 @@ use crate::catalog::{Action, CleanupRule, CleanupScan, LocalizedText};
 use crate::evaluator::{
     eval_condition, expand_expression, resolve_wildcard_roots_until, wildcard_match_ci,
 };
+use crate::file_stamp::{open_for_verification, single_link};
 use crate::scan_progress::{ScanPhase, ScanProgress};
 use crate::sysinfo::SystemInfo;
 use crate::win_util::{
@@ -20,7 +21,9 @@ use walkdir::WalkDir;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
 };
-use windows_sys::Win32::Storage::FileSystem::DELETE;
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 
 const MAX_PREVIEW_FILES: usize = 100;
 
@@ -524,14 +527,8 @@ fn scan_rule_with_budget(
         .clone()
         .or_else(|| rule.warning.clone());
 
-    let mut collected = collect_scan_targets(
-        active_scan,
-        sys,
-        probe_budget,
-        true,
-        rule.source == "custom",
-        index,
-    );
+    let mut collected =
+        collect_scan_targets(active_scan, sys, probe_budget, true, &rule.source, index);
     collected.files.trim_preview();
 
     CleanupScanResult {
@@ -723,14 +720,8 @@ fn plan_cleanup(
         let Some(active_scan) = active_scan else {
             continue;
         };
-        let collected = collect_scan_targets(
-            active_scan,
-            sys,
-            usize::MAX,
-            false,
-            rule.source == "custom",
-            None,
-        );
+        let collected =
+            collect_scan_targets(active_scan, sys, usize::MAX, false, &rule.source, None);
         assoc_changed |= collected.assoc_changed;
         let recycle = collected.system_task_proc.as_deref() == Some("BuiltinInstallerCleanup");
 
@@ -813,12 +804,13 @@ fn collect_scan_targets<'a>(
     sys: &SystemInfo,
     mut probe_budget: usize,
     preview_only: bool,
-    custom_rule: bool,
+    source: &str,
     index: Option<(&'a ScanIndex<'a>, usize)>,
 ) -> CollectedTargets<'a> {
     let mut files = CollectedFiles {
         preview_only,
-        custom_rule,
+        custom_rule: source == "custom",
+        require_single_link: source == "app-cache",
         index,
         ..CollectedFiles::default()
     };
@@ -954,6 +946,17 @@ fn collect_general_action(
         return;
     };
 
+    // The app cache catalog names literal directories. Never expand a profile
+    // variable containing a wildcard into a different user's cache.
+    if files.require_single_link
+        && (expanded_root.contains(['*', '?'])
+            || !crate::win_util::is_local_drive_path(Path::new(&expanded_root))
+            || Path::new(&expanded_root)
+                .components()
+                .any(|part| part == Component::ParentDir))
+    {
+        return;
+    }
     let protected_check = files.custom_rule || is_hkcu_dynamic_root(root_path);
     let allow_dirs = files.modified_before.is_none() && flags_allows_dirs(flags);
 
@@ -982,7 +985,9 @@ fn collect_general_action(
         let Ok(root_meta) = std::fs::symlink_metadata(&root_dir) else {
             continue;
         };
-        if root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        if root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || (files.require_single_link && !root_meta.is_dir())
+        {
             continue;
         }
         let canonical_root = if protected_check {
@@ -1232,9 +1237,26 @@ fn record_file_with_meta(
     probe_budget: &mut usize,
 ) {
     let owned;
-    let meta = match meta {
-        Some(meta) => meta,
-        None => {
+    let meta = match (files.require_single_link, meta) {
+        (true, _) => {
+            let sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+            let Ok(file) = open_for_verification(path, false, 0, sharing) else {
+                return;
+            };
+            let Ok(metadata) = file.metadata() else {
+                return;
+            };
+            if !metadata.is_file()
+                || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                || !single_link(&file)
+            {
+                return;
+            }
+            owned = metadata;
+            &owned
+        }
+        (false, Some(meta)) => meta,
+        (false, None) => {
             let Ok(meta) = std::fs::symlink_metadata(path) else {
                 return;
             };
@@ -1852,7 +1874,7 @@ mod tests {
             assert!(
                 matches!(
                     r.source.as_str(),
-                    "dismnext-core" | "win11-modern" | "developer-cache" | "custom"
+                    "dismnext-core" | "win11-modern" | "developer-cache" | "app-cache" | "custom"
                 ),
                 "Unexpected source '{}' on rule {}",
                 r.source,

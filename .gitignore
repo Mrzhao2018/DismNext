@@ -9,6 +9,9 @@
 # Runtime user data and registry snapshots
 /data/
 
+# Local WinDirStat export with personal file paths
+/dicskc.csv
+
 # Local reverse-engineering reference directory (contains third-party binaries/Ghidra projects)
 /RE/
 

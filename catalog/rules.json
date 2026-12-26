@@ -7060,6 +7060,863 @@
           "restart": null
         }
       ]
+    },
+    {
+      "id": "clean-098",
+      "name": {
+        "zh": "NVIDIA DirectX 着色器缓存（LocalLow）",
+        "en": "NVIDIA DirectX shader cache (LocalLow)"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "清理当前用户 LocalLow 下 NVIDIA DXCache 中至少 7 天未修改的着色器缓存文件。",
+        "en": "Removes NVIDIA DirectX shader cache files in LocalLow unchanged for at least 7 days."
+      },
+      "warning": {
+        "zh": "建议先退出游戏。下次运行时需要重新编译部分着色器，可能出现短暂卡顿。",
+        "en": "Close games first. Recompiling shaders may cause brief stutters on the next launch."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "FileExist",
+            "file_path": "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\DXCache",
+            "wow64": null
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\DXCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-099",
+      "name": {
+        "zh": "NVIDIA CUDA 编译缓存（Roaming）",
+        "en": "NVIDIA CUDA compilation cache (Roaming)"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "清理当前用户 Roaming 下 NVIDIA ComputeCache 中至少 7 天未修改的编译缓存文件。",
+        "en": "Removes NVIDIA ComputeCache files in Roaming unchanged for at least 7 days."
+      },
+      "warning": {
+        "zh": "建议先关闭使用 CUDA 的应用。下次运行时重新编译内核可能增加启动时间。",
+        "en": "Close CUDA applications first. Recompiling kernels may slow down the next run."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "FileExist",
+            "file_path": "%APPDATA%\\NVIDIA\\ComputeCache",
+            "wow64": null
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\NVIDIA\\ComputeCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-100",
+      "name": {
+        "zh": "Codex 桌面版 网页缓存",
+        "en": "Codex desktop web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Codex 桌面版中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Codex desktop web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\GPUCache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0\\LocalCache\\Roaming\\Codex\\web\\Codex\\Default\\Partitions\\codex-browser-app\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-101",
+      "name": {
+        "zh": "Steam 网页缓存",
+        "en": "Steam web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Steam中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Steam web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Steam\\htmlcache\\Default\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-102",
+      "name": {
+        "zh": "百度网盘 网页缓存",
+        "en": "Baidu Netdisk web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理百度网盘中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Baidu Netdisk web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\baidunetdisk\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\baidunetdisk\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\baidunetdisk\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\baidunetdisk\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\baidunetdisk\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\baidunetdisk\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-103",
+      "name": {
+        "zh": "小黑盒加速器 网页缓存",
+        "en": "Heybox Accelerator web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理小黑盒加速器中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Heybox Accelerator web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\heybox-acc-electron\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\heybox-acc-electron\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\heybox-acc-electron\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\heybox-acc-electron\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\heybox-acc-electron\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\heybox-acc-electron\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-104",
+      "name": {
+        "zh": "Unity Hub 网页缓存",
+        "en": "Unity Hub web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Unity Hub中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Unity Hub web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\UnityHub\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\UnityHub\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\UnityHub\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\UnityHub\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\UnityHub\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\UnityHub\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
     }
   ],
   "optimization_groups": [
