@@ -1,7 +1,71 @@
-import type { CleanupScanResult, CleanupScanSummary, DiskStats } from './api';
+import type { CleanupReview, CleanupScanResult, CleanupScanSummary, DiskStats } from './api';
 
 type Recommendation = Pick<CleanupScanResult, 'level' | 'is_system_task'>;
 type Candidate = Pick<CleanupScanResult, 'id' | 'cleanable_bytes'>;
+type CacheRule = Pick<CleanupScanResult, 'source' | 'is_system_task'>;
+
+export function isDeveloperCacheRule(rule: CacheRule): boolean {
+  return rule.source === 'developer-cache' && !rule.is_system_task;
+}
+
+export function canSelectRule(
+  entry: { scanned: boolean; rule: CacheRule & Pick<CleanupScanResult, 'cleanable_count'> },
+  developerMode: boolean,
+  summary: CleanupScanSummary | null
+) {
+  return developerMode
+    ? summary !== null && entry.scanned && entry.rule.cleanable_count > 0 && isDeveloperCacheRule(entry.rule)
+    : !entry.rule.is_system_task;
+}
+
+export function scopeSelection(
+  developerMode: boolean,
+  entries: readonly { rule: Recommendation & { id: string } }[],
+  summary: CleanupScanSummary | null,
+  generalIds?: Set<string>,
+  developer?: { ids: Set<string>; summary: CleanupScanSummary | null }
+): Set<string> {
+  if (developerMode) {
+    // The same rules may have very different targets after the next scan.
+    return summary && developer?.summary === summary ? developer.ids : new Set<string>();
+  }
+  return generalIds ?? new Set(entries.filter(({ rule }) => isRecommendedRule(rule)).map(({ rule }) => rule.id));
+}
+
+// A response that arrives after a scope change must be discarded server-side too.
+export function createCleanupReviewGuard(discard: (planId: string) => void) {
+  let pending: { planId?: string } | undefined;
+  function invalidate() {
+    if (pending?.planId) discard(pending.planId);
+    pending = undefined;
+  }
+  return {
+    invalidate,
+    async request(ids: string[], review: (ids: string[]) => Promise<CleanupReview>) {
+      invalidate();
+      const current: { planId?: string } = {};
+      pending = current;
+      const result = await review(ids);
+      const { plan_id: planId, report } = result;
+      if (current !== pending) {
+        if (planId) discard(planId);
+        return undefined;
+      }
+      const reviewed = new Set(report.outcomes.map((row) => row.id));
+      if (!planId || reviewed.size !== ids.length || !ids.every((id) => reviewed.has(id))) {
+        if (planId) discard(planId);
+        return null;
+      }
+      current.planId = planId;
+      return result;
+    },
+    consume(planId: string) {
+      if (pending?.planId !== planId) return false;
+      pending = undefined;
+      return true;
+    },
+  };
+}
 
 export function isRecommendedRule(rule: Recommendation): boolean {
   return rule.level === 3 && !rule.is_system_task;

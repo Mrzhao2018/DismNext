@@ -50,6 +50,7 @@ cargo build --release --workspace --locked
 | 功能 | 你可以用它做什么 |
 | --- | --- |
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
+| 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
 | 磁盘分析 | 按目录、文件类型和大文件查看逻辑大小。可选统计 NTFS 文件数据占用，并对硬链接去重。空间分析、查重与清理规则全量扫描都有进度和取消操作。 |
 | 空间变化 | 在本机记录扫描结果，按大小查看增长和减少的目录、新上榜的大文件和目录趋势，导出 Markdown 对比报告。 |
 | 重复文件 | 用 BLAKE3 按内容找出重复文件，每个硬链接文件只计一次。回收前重新核对文件，批量移入回收站并逐项显示结果。 |
@@ -79,6 +80,27 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 切换页面时，空间分析和空间回收会保留已加载的结果及正在运行的扫描。主题和语言偏好会保存在浏览器中，首次使用时主题跟随系统设置。
 
+## 开发环境专项清理
+
+在「空间回收 → 开发环境」点击「扫描开发缓存」，按工具查看文件预览，手动勾选后先做 Dry Run，再核对并确认。专项与常规清理各自保留勾选，重新扫描会清空专项选择。专项扫描只计算下表六条规则，首页和健康报告仍使用全量扫描结果。
+
+| 规则 | 缓存 | 识别范围 |
+| --- | --- | --- |
+| `clean-071` | Rust Cargo | crates.io 注册表缓存的版本化 `.crate` 下载包 |
+| `clean-085` | npm | `_cacache` 中已识别的内容和索引 |
+| `clean-086` | pip HTTP | `http` 和 `http-v2` 的响应缓存 |
+| `clean-095` | pnpm | npm 公共源的已识别元数据 |
+| `clean-096` | pip wheel | `wheels` 下符合缓存目录结构的 `.whl` 文件 |
+| `clean-097` | Go | 编译缓存中的索引和编译结果 |
+
+只处理至少 7 天未修改的普通文件，跳过多重硬链接、重解析点和无法可靠识别的项目目录。保留 `node_modules`、`_npx`、虚拟环境、工具链、源码和项目构建目录。清理会删除已确认的缓存文件，下次安装或编译可能需要联网或重新构建。请先结束安装和构建任务，需要离线工作的项目请保留依赖缓存。
+
+程序从 Windows 默认位置及进程环境变量 `npm_config_cache`、`XDG_CACHE_HOME`、`CARGO_HOME`、`PIP_CACHE_DIR`、`GOCACHE` 定位缓存。无效的覆盖路径会跳过。仅在工具配置文件里指定的位置和未识别的缓存布局可能不会列出。
+
+uv 缓存和 pnpm 共享仓库由各自工具管理。需要进一步处理时请参阅 [uv 缓存维护](https://docs.astral.sh/uv/concepts/cache/) 和 [pnpm store](https://pnpm.io/cli/store)。DismNext 不会执行这些命令。
+
+从旧版升级的脚本请核对规则 ID。原来合并的 Cargo 和 Go、npm 和 pnpm、pip 和 uv 已按上表拆分。六条规则均为 L1，常规清理中的推荐和标准预设都不会自动选中。
+
 ## 对比清理前后的空间变化
 
 1. 在桌面端「空间分析」中输入本地目录或盘符，点击「分析并记录」保存基准。普通分析、命令行扫描和 MCP 扫描都不会创建历史记录。
@@ -97,6 +119,9 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 $cli = '.\target\release\dism-cli.exe'
 & $cli info
 & $cli scan
+& $cli scan --developer
+& $cli preview clean-085
+& $cli clean clean-085
 & $cli preview clean-042
 & $cli clean clean-042
 & $cli diskmap "$env:TEMP" --depth 2
@@ -106,6 +131,8 @@ $cli = '.\target\release\dism-cli.exe'
 ```
 
 `clean-042` 是内置的「临时文件」规则。`clean` 默认执行 Dry Run。运行 `clean clean-042 --execute` 会在终端展示本次复核结果，输入 `CLEAN` 后执行这份计划。用 `--help` 查看子命令。`info`、`scan` 和 `preview` 等命令支持 `--json`。
+
+`scan --developer --json` 可单独列出六条开发缓存规则。MCP 工具 `dismnext_scan_cleanup` 可传入 `{"scope":"developer"}`，还可以加 `rule_id` 预览其中一条规则。省略范围时仍扫描全部规则。
 
 `diskmap --allocated` 会额外读取 NTFS 文件数据的分配空间，并报告无法测量的文件。目录树、文件类型和大文件排名按逻辑大小计算。
 
@@ -163,5 +190,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.3.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.4.0
 ```

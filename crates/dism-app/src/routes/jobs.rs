@@ -3,6 +3,7 @@ use crate::scan_jobs::{JobLabel, ScanLane};
 use crate::state::AppState;
 use crate::state::MaintenanceGuard;
 use anyhow::Result;
+use dism_core::catalog::CleanupScope;
 use dism_core::cleaner::{scan_all_with_progress, CleanupLease};
 use dism_core::disk_history::DiskHistory;
 use dism_core::diskmap::{analyze_path_with_options, find_duplicate_files_with_progress};
@@ -37,7 +38,10 @@ enum ScanRequest {
         path: String,
         min_size_bytes: Option<u64>,
     },
-    CleanupRules,
+    CleanupRules {
+        #[serde(default)]
+        scope: CleanupScope,
+    },
     RecycleReview {
         path: PathBuf,
         is_dir: bool,
@@ -88,7 +92,7 @@ pub(super) fn handle(
             let lane = match &payload {
                 ScanRequest::DiskAnalysis { .. } => ScanLane::DiskAnalysis,
                 ScanRequest::DuplicateFiles { .. } => ScanLane::Duplicates,
-                ScanRequest::CleanupRules => ScanLane::CleanupRules,
+                ScanRequest::CleanupRules { .. } => ScanLane::CleanupRules,
                 ScanRequest::RecycleReview { .. } | ScanRequest::RecyclePath(_) => {
                     ScanLane::Recycle
                 }
@@ -131,15 +135,21 @@ pub(super) fn handle(
                     )?;
                     Ok(serde_json::to_value(report)?)
                 }
-                ScanRequest::CleanupRules => {
+                ScanRequest::CleanupRules { scope } => {
                     let started = Instant::now();
                     let sys = SystemInfo::collect();
-                    let rules = app.catalog.read().unwrap().cleanup_rules.clone();
+                    let rules = app.catalog.read().unwrap().scoped_rules(scope).into_owned();
                     let results = scan_all_with_progress(&rules, &sys, progress)?;
                     if progress.is_cancelled() {
                         return Err(dism_core::scan_progress::ScanCancelled.into());
                     }
-                    Ok(app.publish_cleanup_scan(results, started))
+                    // Only a complete scan may replace the dashboard / health report cache.
+                    Ok(match scope {
+                        CleanupScope::All => app.publish_cleanup_scan(results, started),
+                        CleanupScope::Developer => serde_json::json!({
+                            "items": results.items, "summary": results.summary
+                        }),
+                    })
                 }
                 ScanRequest::RecycleReview {
                     path,

@@ -231,6 +231,21 @@ fn rule_paths<'a>(rules: &'a [CleanupRule], sys: &SystemInfo, drive: &str) -> Ve
         };
         for action in &scan.actions {
             let (root, queries, excluded, versioned) = match action {
+                Action::DeveloperCache { tool } => {
+                    for root in crate::cleaner::developer::roots(*tool) {
+                        let target = parts(&root.to_string_lossy());
+                        if target.len() > 1 && target[0] == drive {
+                            paths.push(RulePath {
+                                id: &rule.id,
+                                anchor: target.len(),
+                                parts: target,
+                                excluded: &[],
+                                exact_folder: false,
+                            });
+                        }
+                    }
+                    continue;
+                }
                 Action::General {
                     root_path,
                     queries,

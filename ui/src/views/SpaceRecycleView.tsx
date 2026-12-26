@@ -1,4 +1,7 @@
-import { calculateSelectedBytes, isRecommendedRule, measureSystemDiskChange } from '../cleanupSelection';
+import {
+  calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, isDeveloperCacheRule,
+  isRecommendedRule, measureSystemDiskChange, scopeSelection,
+} from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -16,6 +19,8 @@ import {
   MessageBarBody,
   MessageBarTitle,
   Spinner,
+  Tab,
+  TabList,
   Text,
   Tooltip,
   makeStyles,
@@ -25,13 +30,12 @@ import {
   Add20Regular,
   Broom24Regular,
   CheckmarkCircle16Regular,
+  Code20Regular,
   Delete24Regular,
-  Info16Regular,
   LockClosed16Regular,
   PlayRegular,
   Search20Regular,
   ShieldLock16Regular,
-  Warning16Regular,
 } from '@fluentui/react-icons';
 import {
   ApiError,
@@ -49,6 +53,8 @@ import {
 
 interface Props {
   visible: boolean;
+  developerMode: boolean;
+  onDeveloperModeChange: (developer: boolean) => void;
   requestedRule?: string | null;
   onRuleOpened?: (id: null) => void;
   lang: Lang;
@@ -98,6 +104,25 @@ const useStyles = makeStyles({
     alignItems: 'center',
     gap: '6px',
     flexWrap: 'wrap',
+  },
+  scope: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    columnGap: '16px',
+    rowGap: '4px',
+  },
+  developerInfo: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: tokens.lineHeightBase200,
+  },
+  empty: {
+    padding: '16px',
+    color: tokens.colorNeutralForeground3,
   },
   split: {
     display: 'grid',
@@ -333,8 +358,39 @@ const CleanupDetails: React.FC<{
   );
 };
 
-export const SpaceRecycleView: React.FC<Props> = ({
+// Keep checkbox choices outside the keyed view. A mode change resets its
+// previews, search, dialogs and requests, while ordinary selections survive.
+export const SpaceRecycleView: React.FC<Props> = (props) => {
+  const { developerMode, summary } = props;
+  const [generalIds, setGeneralIds] = useState<Set<string>>();
+  const [developerSelection, setDeveloperSelection] = useState<{
+    ids: Set<string>; summary: CleanupScanSummary | null;
+  }>();
+  const entries = useMemo(() => developerMode
+    ? props.entries.filter(({ rule }) => isDeveloperCacheRule(rule))
+    : props.entries, [developerMode, props.entries]);
+  const selectedIds = useMemo(() =>
+    scopeSelection(developerMode, entries, summary, generalIds, developerSelection),
+  [developerMode, developerSelection, entries, generalIds, summary]);
+
+  return <CleanupWorkspace
+    key={developerMode ? 'developer' : 'general'}
+    {...props}
+    entries={entries}
+    selectedIds={selectedIds}
+    setSelectedIds={developerMode ? (ids) => setDeveloperSelection({ ids, summary }) : setGeneralIds}
+  />;
+};
+
+const CleanupWorkspace: React.FC<Props & {
+  selectedIds: Set<string>;
+  setSelectedIds: (ids: Set<string>) => void;
+}> = ({
   visible,
+  developerMode,
+  onDeveloperModeChange,
+  selectedIds,
+  setSelectedIds,
   requestedRule,
   onRuleOpened,
   lang,
@@ -362,13 +418,6 @@ export const SpaceRecycleView: React.FC<Props> = ({
   const [customSaving, setCustomSaving] = useState(false);
   const [customPreview, setCustomPreview] = useState<CleanupScanResult | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
-    const init = new Set<string>();
-    entries.forEach((e) => {
-      if (isRecommendedRule(e.rule)) init.add(e.rule.id);
-    });
-    return init;
-  });
   const [activeId, setActiveId] = useState<string | null>(
     entries.length > 0 ? entries[0].rule.id : null
   );
@@ -382,6 +431,11 @@ export const SpaceRecycleView: React.FC<Props> = ({
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const [lockBusyKey, setLockBusyKey] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<CleanupReview | null>(null);
+  const [reviewGuard] = useState(() => createCleanupReviewGuard((planId) => {
+    // The server also expires unclaimed plans. A lost discard response must
+    // not revive a plan or interrupt the next mode.
+    void api.discardCleanupReview(planId).catch(() => {});
+  }));
   const [lastResult, setLastResult] = useState<{
     report: CleanupExecutionReport;
     diskChange: ReturnType<typeof measureSystemDiskChange>;
@@ -390,6 +444,11 @@ export const SpaceRecycleView: React.FC<Props> = ({
   const change = lastResult?.diskChange;
   const [reportOpen, setReportOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  React.useLayoutEffect(() => {
+    setConfirmation(null);
+    return reviewGuard.invalidate;
+  }, [reviewGuard, visible, requestedRule, entries, summary, selectedIds, scanning, activeMaintenance]);
 
   useEffect(() => {
     selectionRevision.current += 1;
@@ -429,8 +488,8 @@ export const SpaceRecycleView: React.FC<Props> = ({
   }, [entries, activeId, previewItem]);
 
   const selectedEntries = useMemo(
-    () => entries.filter((e) => selectedIds.has(e.rule.id) && !e.rule.is_system_task),
-    [entries, selectedIds]
+    () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, developerMode, summary)),
+    [entries, selectedIds, developerMode, summary]
   );
 
   const selectedBytes = useMemo(
@@ -446,19 +505,23 @@ export const SpaceRecycleView: React.FC<Props> = ({
     : (lang === 'zh' ? '无法测量' : 'Unavailable');
 
   const failedCount = lastReport?.outcomes.reduce((count, row) => count + row.failed_files, 0) ?? 0;
+  const zh = lang === 'zh';
+  const developerPending = developerMode && !summary;
+  const busy = scanning || cleanupPhase !== null;
+  const developerHits = developerMode && summary
+    ? entries.filter((entry) => canSelectRule(entry, true, summary)).length
+    : 0;
 
   const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const next = new Set(selectedIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelectedIds(next);
   };
 
   const applyPreset = (mode: 'recommended' | 'standard' | 'none') => {
     const next = new Set<string>();
-    if (mode !== 'none') {
+    if (!developerMode && mode !== 'none') {
       entries.forEach((e) => {
         if (e.rule.is_system_task) return;
         if (mode === 'recommended' && isRecommendedRule(e.rule)) next.add(e.rule.id);
@@ -474,7 +537,9 @@ export const SpaceRecycleView: React.FC<Props> = ({
     setPreviewItem(null);
     setPreviewLoading(false);
     setActiveId(entry.rule.id);
-    if (!entry.scanned || entry.rule.preview_files.length === 0) {
+    // Allow a read-only preview from Space changes before a scoped scan.
+    // A single preview never enables the developer checkboxes.
+    if (developerMode ? !summary : !entry.scanned || entry.rule.preview_files.length === 0) {
       const controller = new AbortController();
       previewRequest.current = controller;
       setPreviewLoading(true);
@@ -490,7 +555,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
         }
       }
     }
-  }, []);
+  }, [developerMode, summary]);
 
   const requestedRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -500,6 +565,10 @@ export const SpaceRecycleView: React.FC<Props> = ({
     setGroupFilter('ALL');
     if (deferredSearch || groupFilter !== 'ALL') return;
     const entry = entries.find(({ rule }) => rule.id === requestedRule);
+    if (!entry && developerMode) {
+      onDeveloperModeChange(false);
+      return;
+    }
     if (entry) {
       requestedRow.current?.scrollIntoView({ block: 'nearest' });
       void handleSelectRow(entry);
@@ -507,19 +576,23 @@ export const SpaceRecycleView: React.FC<Props> = ({
       setErrorMsg(lang === 'zh' ? '关联的规则已不可用，请重新扫描。' : 'The related rule is no longer available. Scan again.');
     }
     onRuleOpened?.(null);
-  }, [visible, requestedRule, deferredSearch, groupFilter, entries, handleSelectRow, lang, onRuleOpened]);
+  }, [visible, requestedRule, deferredSearch, groupFilter, entries, handleSelectRow, lang, onRuleOpened,
+    developerMode, onDeveloperModeChange]);
 
   const runCleanup = async (action: 'preview' | 'simulate' | 'execute') => {
     const ids = selectedEntries.map(({ rule }) => rule.id);
+    const scope = developerMode ? 'developer' : 'all';
     const planId = confirmation?.plan_id;
-    if (scanning || cleanupPhase || (action === 'execute' ? !planId : ids.length === 0)) return;
+    if (!visible || scanning || cleanupPhase || ids.length === 0) return;
+    if (action === 'execute' && (!planId || !reviewGuard.consume(planId))) return;
     setCleanupPhase(action);
     setErrorMsg(null);
     setTaskNotice(null);
     try {
       if (action === 'preview') {
-        const review = await api.reviewCleanup(ids);
-        if (!review.plan_id) {
+        const review = await reviewGuard.request(ids, (ruleIds) => api.reviewCleanup(ruleIds, scope));
+        if (review === undefined) return;
+        if (!review) {
           setErrorMsg(lang === 'zh' ? '所选规则已不可用，请刷新后重试。' : 'The selected rules are unavailable. Refresh and try again.');
         } else {
           setConfirmation(review);
@@ -533,7 +606,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
         setReportOpen(true);
         onExecuted(system);
       } else {
-        const { report } = await api.simulateCleanup(ids);
+        const { report } = await api.simulateCleanup(ids, scope);
         setLastResult({ report, diskChange: null });
         setReportOpen(true);
       }
@@ -548,12 +621,12 @@ export const SpaceRecycleView: React.FC<Props> = ({
   };
 
   const dismissConfirmation = () => {
-    const planId = confirmation?.plan_id;
+    reviewGuard.invalidate();
     setConfirmation(null);
-    if (planId) void api.discardCleanupReview(planId).catch((e) => setErrorMsg(String(e)));
   };
 
   const handleRunSystemTask = async (taskId: string) => {
+    if (developerMode) return;
     setPendingSysTask(null);
     setTaskRunning(taskId);
     setErrorMsg(null);
@@ -709,6 +782,26 @@ export const SpaceRecycleView: React.FC<Props> = ({
 
   return (
     <div className={styles.root}>
+      <div className={styles.scope}>
+        <TabList size="small" selectedValue={developerMode ? 'developer' : 'general'}
+          aria-label={zh ? '清理范围' : 'Cleanup scope'}
+          onTabSelect={(_, data) => onDeveloperModeChange(data.value === 'developer')}>
+          <Tab value="general" disabled={busy} icon={<Broom24Regular />}>
+            {zh ? '常规清理' : 'General cleanup'}
+          </Tab>
+          <Tab value="developer" disabled={busy} icon={<Code20Regular />}>
+            {zh ? '开发环境' : 'Developer tools'}
+          </Tab>
+        </TabList>
+        {developerMode && (
+          <Text size={200} weight="semibold">
+            {developerPending
+              ? (zh ? '先扫描开发缓存，再按工具手动勾选。' : 'Scan developer caches first, then select tools manually.')
+              : (zh ? `${developerHits} / ${entries.length} 条规则命中可清理缓存`
+                : `${developerHits} of ${entries.length} rules matched eligible files`)}
+          </Text>
+        )}
+      </div>
       {taskNotice && (
         <MessageBar intent="success">
           <MessageBarBody><Text style={{ whiteSpace: 'pre-wrap' }}>{taskNotice}</Text></MessageBarBody>
@@ -748,27 +841,26 @@ export const SpaceRecycleView: React.FC<Props> = ({
             disabled={scanning || cleanupPhase !== null}
             onClick={() => onScan()}
           >
-            {scanning
-              ? lang === 'zh'
-                ? '正在全盘扫描...'
-                : 'Scanning...'
-              : lang === 'zh'
-              ? '一键扫描垃圾'
-              : 'Scan Space'}
+            {scanning ? (zh ? '正在扫描…' : 'Scanning…')
+              : developerMode ? (zh ? '扫描开发缓存' : 'Scan developer caches')
+              : (zh ? '一键扫描垃圾' : 'Scan Space')}
           </Button>
-          <Button size="small" onClick={() => applyPreset('recommended')}>
-            {lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'}
-          </Button>
-          <Button size="small" onClick={() => applyPreset('standard')}>
-            {lang === 'zh' ? '标准清理 (L2+L3)' : 'Standard (L2+L3)'}
-          </Button>
-          <Button size="small" appearance="subtle" onClick={() => applyPreset('none')}>
+          {!developerMode && <>
+            <Button disabled={busy} size="small" onClick={() => applyPreset('recommended')}>
+              {lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'}
+            </Button>
+            <Button disabled={busy} size="small" onClick={() => applyPreset('standard')}>
+              {lang === 'zh' ? '标准清理 (L2+L3)' : 'Standard (L2+L3)'}
+            </Button>
+          </>}
+          <Button disabled={busy || selectedEntries.length === 0} size="small" appearance="subtle" onClick={() => applyPreset('none')}>
             {lang === 'zh' ? '取消全选' : 'Clear'}
           </Button>
-          <Button
+          {!developerMode && <Button
             size="small"
             appearance="outline"
             icon={<Add20Regular />}
+            disabled={busy}
             onClick={() => {
               setCustomPreview(null);
               setCustomError(null);
@@ -776,12 +868,13 @@ export const SpaceRecycleView: React.FC<Props> = ({
             }}
           >
             {lang === 'zh' ? '+ 自定义规则' : '+ Custom Rule'}
-          </Button>
+          </Button>}
         </div>
         <div className={styles.toolbarRight}>
           <Input
             contentBefore={<Search20Regular />}
-            placeholder={lang === 'zh' ? '搜索清理规则...' : 'Search cleanup rules...'}
+            placeholder={developerMode ? (zh ? '搜索开发工具…' : 'Search tools…')
+              : (zh ? '搜索清理规则...' : 'Search cleanup rules...')}
             value={search}
             onChange={(_, d) => setSearch(d.value)}
             style={{ width: 220 }}
@@ -789,7 +882,28 @@ export const SpaceRecycleView: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className={styles.pills}>
+      {developerMode ? (
+        <div className={styles.developerInfo}>
+          <Text size={200}>
+            {zh
+              ? '仅处理至少 7 天未修改的已识别缓存。清理后可能需要重新下载依赖或编译，离线构建可能失败。'
+              : 'Only recognized caches unchanged for at least 7 days are eligible. Cleanup may require downloads or recompilation and can break offline builds.'}
+          </Text>
+          <details>
+            <summary style={{ cursor: 'pointer', color: tokens.colorBrandForeground1 }}>
+              {zh ? '保留哪些内容？如何清理 uv 和 pnpm 共享仓库？' : 'What stays? How do I prune uv and the pnpm store?'}
+            </summary>
+            <Text block size={200}>
+              {zh
+                ? '保留 node_modules、_npx、虚拟环境、工具链、uv 缓存和 pnpm 共享仓库。可按需在终端手动运行 '
+                : 'Keeps node_modules, _npx, virtual environments, toolchains, uv caches and the pnpm store. In a terminal you can run '}
+              <code>uv cache prune</code>{zh ? ' 或 ' : ' or '}<code>pnpm store prune</code>
+              {zh ? '。uv 清理可能移除集中存放的项目环境，后续需要重建。DismNext 不会自动执行这些命令。'
+                : '. uv may remove centrally stored project environments that will need to be rebuilt. DismNext does not run these commands.'}
+            </Text>
+          </details>
+        </div>
+      ) : <div className={styles.pills}>
         <Button
           size="small"
           appearance={groupFilter === 'ALL' ? 'primary' : 'outline'}
@@ -807,14 +921,20 @@ export const SpaceRecycleView: React.FC<Props> = ({
             {label}
           </Button>
         ))}
-      </div>
+      </div>}
 
       <div className={styles.split}>
         <div className={styles.listCard}>
           <div className={styles.listScroll}>
+            {filtered.length === 0 && <Text className={styles.empty}>
+              {developerMode && entries.length === 0
+                ? (zh ? '当前未发现适用的开发缓存规则，可重新扫描。' : 'No developer cache rules apply. Try scanning again.')
+                : (zh ? '没有与当前筛选条件匹配的规则。' : 'No rules match the current filters.')}
+            </Text>}
             {filtered.map((entry) => {
               const r = entry.rule;
-              const isSelected = selectedIds.has(r.id);
+              const selectable = canSelectRule(entry, developerMode, summary);
+              const isSelected = selectable && selectedIds.has(r.id);
               const isActive = activeId === r.id;
               return (
                 <div
@@ -825,14 +945,15 @@ export const SpaceRecycleView: React.FC<Props> = ({
                 >
                   <div className={styles.rowMain}>
                     <Checkbox
+                      aria-label={pickText(r.name, lang)}
                       checked={isSelected}
-                      disabled={r.is_system_task}
+                      disabled={busy || !selectable}
                       onClick={(ev) => ev.stopPropagation()}
                       onChange={() => toggleSelect(r.id)}
                     />
                     <div className={styles.rowTitleWrap}>
                       <div className={styles.rowTitleLine}>
-                        <Text weight="semibold" truncate>
+                        <Text weight="semibold" truncate={!developerMode}>
                           {pickText(r.name, lang)}
                         </Text>
                         {r.source === 'win11-modern' && (
@@ -852,13 +973,16 @@ export const SpaceRecycleView: React.FC<Props> = ({
                           </Badge>
                         )}
                       </div>
-                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} truncate>
-                        {pickText(r.group, lang)} · {pickText(r.description, lang)}
+                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} truncate title={pickText(r.description, lang)}>
+                        {developerMode
+                          ? (!entry.scanned || developerPending ? pendingScan
+                            : (zh ? `${r.cleanable_count} 个可清理文件` : `${r.cleanable_count} eligible ${r.cleanable_count === 1 ? 'file' : 'files'}`))
+                          : `${pickText(r.group, lang)} · ${pickText(r.description, lang)}`}
                       </Text>
                     </div>
                   </div>
                   <div className={styles.rowMetrics}>
-                    {(r.skipped_locked_count > 0 || r.skipped_protected_count > 0) && (
+                    {!developerPending && (r.skipped_locked_count > 0 || r.skipped_protected_count > 0) && (
                       <Tooltip
                         content={
                           lang === 'zh'
@@ -883,7 +1007,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
                             : tokens.colorNeutralForeground3,
                       }}
                     >
-                      {entry.scanned ? formatBytes(r.cleanable_bytes) : '—'}
+                      {entry.scanned && !developerPending ? formatBytes(r.cleanable_bytes) : '—'}
                     </Text>
                   </div>
                 </div>
@@ -900,7 +1024,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
                   {pickText(activeEntry.name, lang)}
                 </Text>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {activeEntry.source === 'custom' && (
+                  {!developerMode && activeEntry.source === 'custom' && (
                     <Button
                       size="small"
                       appearance="subtle"
@@ -930,23 +1054,21 @@ export const SpaceRecycleView: React.FC<Props> = ({
                 {pickText(activeEntry.description, lang)}
               </Text>
               {activeEntry.warning && (
-                <MessageBar intent="warning">
+                <MessageBar intent="warning" style={{ flexShrink: 0 }}>
                   <MessageBarBody>
-                    <Warning16Regular style={{ verticalAlign: 'middle', marginRight: 4 }} />
                     {pickText(activeEntry.warning, lang)}
                   </MessageBarBody>
                 </MessageBar>
               )}
-              {activeEntry.system_task_hint && (
-                <MessageBar intent="info">
+              {!developerMode && activeEntry.system_task_hint && (
+                <MessageBar intent="info" style={{ flexShrink: 0 }}>
                   <MessageBarBody>
-                    <Info16Regular style={{ verticalAlign: 'middle', marginRight: 4 }} />
                     {pickText(activeEntry.system_task_hint, lang)}
                   </MessageBarBody>
                 </MessageBar>
               )}
 
-              {activeEntry.system_task_proc && (
+              {!developerMode && activeEntry.system_task_proc && (
                 <div
                   style={{
                     display: 'flex',
@@ -1017,6 +1139,11 @@ export const SpaceRecycleView: React.FC<Props> = ({
                 </div>
               )}
 
+              {developerPending && !previewItem && !previewLoading ? (
+                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                  {zh ? '点击规则可单独预览。扫描开发缓存后可手动勾选。' : 'Select a rule to preview it. Scan developer caches to enable selection.'}
+                </Text>
+              ) : <>
               <div
                 style={{
                   display: 'flex',
@@ -1128,7 +1255,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
                               <Badge size="small" appearance="tint" color={lp.is_critical ? 'warning' : 'brand'}>
                                 {lp.app_name} (PID {lp.pid})
                               </Badge>
-                              {!lp.is_critical && (
+                              {!developerMode && !lp.is_critical && (
                                 <Button
                                   size="small"
                                   appearance="outline"
@@ -1150,6 +1277,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
                   ))
                 )}
               </div>
+              </>}
             </>
           ) : (
             <Text>{lang === 'zh' ? '点击左侧规则查看文件级预览' : 'Select a rule to preview'}</Text>
@@ -1160,8 +1288,9 @@ export const SpaceRecycleView: React.FC<Props> = ({
       <div className={styles.footer}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div className={styles.reviewMetrics}>
-            <Text>{lang === 'zh' ? '全部候选' : 'All candidates'} · {totalScanLabel}</Text>
-            <Text>{lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>
+            <Text>{developerMode ? (zh ? '开发缓存候选' : 'Developer cache candidates')
+              : (zh ? '全部候选' : 'All candidates')} · {totalScanLabel}</Text>
+            {!developerMode && <Text>{zh ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>}
             <Text weight="bold" style={{ color: tokens.colorBrandForeground1 }}>
               {lang === 'zh'
                 ? `已勾选 ${selectedEntries.length} 项 · ${selectedLabel}`
@@ -1169,7 +1298,10 @@ export const SpaceRecycleView: React.FC<Props> = ({
             </Text>
           </div>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {lang === 'zh'
+            {developerMode
+              ? (zh ? '本次仅处理手动勾选的开发缓存，同一目标只计一次。'
+                : 'Only manually selected developer caches are included. Shared targets are counted once.')
+              : lang === 'zh'
               ? '每组按各盘合计，同一目标只计一次。推荐项不含系统任务。'
               : 'Each total counts targets once across drives. Recommendations exclude system tasks.'}
           </Text>
@@ -1205,7 +1337,8 @@ export const SpaceRecycleView: React.FC<Props> = ({
         <DialogSurface style={{ maxWidth: 720 }}>
           <DialogBody>
             <DialogTitle>
-              {lang === 'zh' ? '核对本次清理' : 'Review Cleanup'}
+              {developerMode ? (zh ? '核对开发缓存清理' : 'Review developer cache cleanup')
+                : (zh ? '核对本次清理' : 'Review Cleanup')}
             </DialogTitle>
             <DialogContent>
               <Text>
@@ -1287,7 +1420,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
       </Dialog>
 
       <Dialog
-        open={visible && Boolean(pendingSysTask)}
+        open={visible && !developerMode && Boolean(pendingSysTask)}
         onOpenChange={(_, d) => {
           if (!d.open) setPendingSysTask(null);
         }}
@@ -1313,7 +1446,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
         </DialogSurface>
       </Dialog>
 
-      <Dialog open={visible && customModalOpen} onOpenChange={(_, d) => setCustomModalOpen(d.open)}>
+      <Dialog open={visible && !developerMode && customModalOpen} onOpenChange={(_, d) => setCustomModalOpen(d.open)}>
         <DialogSurface style={{ maxWidth: 640 }}>
           <DialogBody>
             <DialogTitle>

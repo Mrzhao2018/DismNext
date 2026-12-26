@@ -145,7 +145,7 @@ impl ReviewedCleanup {
             }
             let is_driver = matches!(target.action, CleanupAction::RemoveDriver(_));
             let access = if is_driver { 0 } else { DELETE };
-            match capture_stamp(&target.target.path, false, access) {
+            match capture_stamp(&target.target, false, access) {
                 Ok(stamp) => {
                     if !is_driver {
                         target.size = stamp.file_size().unwrap();
@@ -156,7 +156,7 @@ impl ReviewedCleanup {
             }
         }
         for (owner, directory) in directories {
-            match capture_stamp(&directory.path, true, DELETE) {
+            match capture_stamp(&directory, true, DELETE) {
                 Ok(stamp) => reviewed_dirs.push((owner, directory, stamp)),
                 Err(error) => record_check_error(&mut outcomes[owner], &directory.path, error),
             }
@@ -248,6 +248,7 @@ impl ReviewedCleanup {
                 }
                 let path_clone = path.clone();
                 let modified_before = target.target.modified_before;
+                let require_single_link = target.target.require_single_link;
                 recycle_requests.push(RecycleRequest {
                     path: path_clone.clone(),
                     verify: Box::new(move || {
@@ -266,7 +267,9 @@ impl ReviewedCleanup {
                         )
                         .map_err(to_err)?;
                         let actual = TargetStamp::read(&file, false).map_err(to_err)?;
-                        if actual != stamp {
+                        if actual != stamp
+                            || (require_single_link && !super::developer::single_link(&file))
+                        {
                             return Err(anyhow::Error::new(RecycleChangedError));
                         }
                         if modified_before.is_some() {
@@ -295,6 +298,10 @@ impl ReviewedCleanup {
             let Some(file) = verify_target(outcome, path, &stamp, false, access, sharing) else {
                 continue;
             };
+            if target.target.require_single_link && !super::developer::single_link(&file) {
+                outcome.review.get_or_insert_default().skipped_changed += 1;
+                continue;
+            }
             if target.target.modified_before.is_some() {
                 match file.metadata() {
                     Ok(meta) if old_enough(&meta, target.target.modified_before) => (),
@@ -391,17 +398,22 @@ impl ReviewedCleanup {
     }
 }
 
-fn capture_stamp(path: &Path, directory: bool, access: u32) -> io::Result<TargetStamp> {
+fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Result<TargetStamp> {
+    let path = &target.path;
     if !is_local_drive_path(path) || has_reparse_point_in_ancestors(path, false) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Unsafe cleanup target path",
         ));
     }
-    TargetStamp::read(
-        &open_for_verification(path, directory, access, 0)?,
-        directory,
-    )
+    let file = open_for_verification(path, directory, access, 0)?;
+    if target.require_single_link && !super::developer::single_link(&file) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Shared cache file",
+        ));
+    }
+    TargetStamp::read(&file, directory)
 }
 
 fn verify_target(

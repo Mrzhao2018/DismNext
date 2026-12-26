@@ -17,6 +17,11 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "scope": {
+                        "type": "string",
+                        "enum": ["all", "developer"],
+                        "description": "Restrict scanning and rule previews to recognized developer tool caches with developer. Defaults to all."
+                    },
                     "rule_id": {
                         "type": "string",
                         "description": "Optional cleanup rule ID for detailed file preview and lock inspection."

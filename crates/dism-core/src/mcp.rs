@@ -195,16 +195,21 @@ fn dispatch_tool_call(
             }))
         }
         "dismnext_scan_cleanup" => {
+            let scope = args
+                .get("scope")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or_default();
+            let rules = catalog.scoped_rules(scope);
             if let Some(rule_id) = args.get("rule_id").and_then(|v| v.as_str()) {
-                let rule = catalog
-                    .cleanup_rules
+                let rule = rules
                     .iter()
                     .find(|r| r.id == rule_id)
                     .ok_or_else(|| anyhow!("Cleanup rule '{}' not found", rule_id))?;
                 let res = scan_rule_preview(rule, &sys);
                 Ok(serde_json::to_value(res)?)
             } else {
-                let scan = scan_all_with_progress(&catalog.cleanup_rules, &sys, progress)?;
+                let scan = scan_all_with_progress(&rules, &sys, progress)?;
                 Ok(json!({
                     "applicable_rule_count": scan.items.len(),
                     "total_cleanable_bytes": scan.summary.cleanable_bytes,

@@ -72,9 +72,30 @@ pub enum Condition {
     },
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DeveloperCache {
+    Npm,
+    Pnpm,
+    Cargo,
+    PipHttp,
+    PipWheels,
+    Go,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupScope {
+    #[default]
+    All,
+    Developer,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Action {
+    DeveloperCache {
+        tool: DeveloperCache,
+    },
     General {
         root_path: String,
         flags: String,
@@ -236,6 +257,30 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn validate_cleanup_selection(&self, scope: CleanupScope, ids: &[String]) -> Result<()> {
+        if scope == CleanupScope::Developer {
+            ensure!(
+                !ids.is_empty() && ids.iter().all(|id| self.cleanup_rules.iter().any(|r|
+                    r.id == *id && r.source == "developer-cache")),
+                "开发环境专项只能选择内置开发缓存规则。 / Select only developer cache rules in this scope."
+            );
+        }
+        Ok(())
+    }
+
+    pub fn scoped_rules(&self, scope: CleanupScope) -> std::borrow::Cow<'_, [CleanupRule]> {
+        match scope {
+            CleanupScope::All => std::borrow::Cow::Borrowed(&self.cleanup_rules),
+            CleanupScope::Developer => std::borrow::Cow::Owned(
+                self.cleanup_rules
+                    .iter()
+                    .filter(|rule| rule.source == "developer-cache")
+                    .cloned()
+                    .collect(),
+            ),
+        }
+    }
+
     /// Loads an explicit catalog or the embedded baseline,
     /// and merges user-defined rules from `data/custom_rules.json`.
     pub fn load(explicit_path: Option<&Path>) -> Result<Self> {
@@ -531,6 +576,28 @@ fn validate_catalog_baseline(catalog: &Catalog) -> Result<()> {
             "Duplicate or empty catalog ID: '{id}'"
         );
     }
+    // A scoped scan must never include a generic directory walk or a system
+    // task, even when loading an explicit alternative catalog.
+    for rule in &catalog.cleanup_rules {
+        let actions = rule.scans.iter().flat_map(|scan| &scan.actions);
+        if rule.source == "developer-cache"
+            || actions
+                .clone()
+                .any(|a| matches!(a, Action::DeveloperCache { .. }))
+        {
+            ensure!(
+                rule.source == "developer-cache"
+                    && rule.level == 1
+                    && rule.scans.len() == 1
+                    && matches!(
+                        rule.scans[0].actions.as_slice(),
+                        [Action::DeveloperCache { .. }]
+                    ),
+                "Expected a single manual developer cache action for {}",
+                rule.id
+            );
+        }
+    }
     let val = serde_json::to_value(catalog)?;
     check_catalog_value_expressions(&val, false)?;
     Ok(())
@@ -644,6 +711,44 @@ mod tests {
     use crate::evaluator::has_balanced_inline_calls;
     use serde_json::Value;
     use std::collections::HashSet;
+
+    #[test]
+    fn developer_scope_is_manual_and_accepts_only_recognized_cache_actions() {
+        let mut catalog = parse_embedded_catalog().unwrap();
+        validate_catalog_baseline(&catalog).unwrap();
+        let expected = [
+            ("clean-071", DeveloperCache::Cargo),
+            ("clean-085", DeveloperCache::Npm),
+            ("clean-086", DeveloperCache::PipHttp),
+            ("clean-095", DeveloperCache::Pnpm),
+            ("clean-096", DeveloperCache::PipWheels),
+            ("clean-097", DeveloperCache::Go),
+        ];
+        let rules = catalog.scoped_rules(CleanupScope::Developer);
+        assert_eq!(rules.len(), expected.len());
+        for (id, tool) in expected {
+            let rule = rules.iter().find(|r| r.id == id).unwrap();
+            assert_eq!(rule.level, 1);
+            assert!(matches!(rule.scans[0].actions.as_slice(),
+                [Action::DeveloperCache { tool: actual }] if *actual == tool));
+        }
+        let ids = rules.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        catalog
+            .validate_cleanup_selection(CleanupScope::Developer, &ids)
+            .unwrap();
+        let mixed = ["clean-085".into(), "clean-042".into()];
+        assert!(catalog
+            .validate_cleanup_selection(CleanupScope::Developer, &mixed)
+            .is_err());
+        assert!(catalog
+            .validate_cleanup_selection(CleanupScope::Developer, &[])
+            .is_err());
+        assert!(catalog
+            .validate_cleanup_selection(CleanupScope::All, &mixed)
+            .is_ok());
+        catalog.cleanup_rules[0].source = "developer-cache".into();
+        assert!(validate_catalog_baseline(&catalog).is_err());
+    }
 
     #[test]
     fn embedded_catalog_has_unique_ids_and_valid_inline_expressions() {

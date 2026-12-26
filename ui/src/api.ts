@@ -78,6 +78,8 @@ export interface CleanupScanResult {
   preview_files: PreviewFile[];
 }
 
+export type CleanupScope = 'all' | 'developer';
+
 export interface CleanupRuleEntry {
   scanned: boolean;
   rule: CleanupScanResult;
@@ -729,7 +731,7 @@ export interface ScanProgress {
 export type ScanRequest =
   | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
-  | { kind: 'cleanup_rules' }
+  | { kind: 'cleanup_rules'; scope?: CleanupScope }
   | { kind: 'recycle_review'; path: string; is_dir: boolean; scan_started_at: string }
   | { kind: 'recycle_path'; path: string; stamp: string };
 
@@ -868,15 +870,15 @@ export const api = {
   getCleanupRules: () => reqJson<CleanupRulesPayload>('/api/cleanup/rules'),
   previewCleanup: (id: string, signal?: AbortSignal) =>
     reqJson<CleanupScanResult>(`/api/cleanup/preview?id=${encodeURIComponent(id)}`, { signal }),
-  simulateCleanup: (rule_ids: string[]) =>
+  simulateCleanup: (rule_ids: string[], scope: CleanupScope = 'all') =>
     reqJson<{ report: CleanupExecutionReport }>('/api/cleanup/execute', {
       method: 'POST',
-      body: JSON.stringify({ rule_ids, dry_run: true }),
+      body: JSON.stringify({ rule_ids, dry_run: true, scope }),
     }),
-  reviewCleanup: (rule_ids: string[]) =>
+  reviewCleanup: (rule_ids: string[], scope: CleanupScope = 'all') =>
     reqJson<CleanupReview>('/api/cleanup/review', {
       method: 'POST',
-      body: JSON.stringify({ rule_ids }),
+      body: JSON.stringify({ rule_ids, scope }),
     }),
   confirmCleanup: (plan_id: string) =>
     reqJson<{ report: CleanupExecutionReport; before_disk: DiskStats; system: SystemInfo }>('/api/cleanup/confirm', {

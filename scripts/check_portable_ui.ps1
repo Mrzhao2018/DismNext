@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)]
     [string] $Executable,
+    [string] $Cli,
     [switch] $VerifyCleanup
 )
 
@@ -160,6 +161,75 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
     Write-Output 'Packaged desktop verified opt-in disk history, comparison, trend, ordering and deletion.'
 }
 
+. (Join-Path $PSScriptRoot 'fixtures/developer_cache.ps1')
+
+function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
+    $api = "$BaseUrl/api/cleanup"
+    $targets = $Fixture.targets
+    $started = Invoke-CleanupPost "$BaseUrl/api/scans/start" @{ kind = 'cleanup_rules'; scope = 'developer' }
+    $scan = Wait-ScanResult $BaseUrl $started.id
+    if ($scan.items.Count -ne $targets.Count) {
+        throw "Developer scan returned unexpected rules: $($scan.items.id -join ', ')."
+    }
+    $expectedBytes = 0
+    foreach ($id in $targets.Keys) {
+        $rule = $scan.items | Where-Object id -CEQ $id
+        $expectedBytes += $id.Length
+        if (!$rule -or $rule.level -ne 1 -or $rule.cleanable_count -ne 1 -or $rule.cleanable_bytes -ne $id.Length -or
+            $rule.preview_files.Count -ne 1 -or $rule.preview_files[0].path -ne $targets[$id]) {
+            throw "Developer rule $id must select only its old cache file and remain manual."
+        }
+    }
+    $all = Invoke-RestMethod -Uri "$api/rules" -Headers $sessionHeaders -TimeoutSec 10
+    if ($scan.summary.cleanable_bytes -ne $expectedBytes -or $null -ne $all.summary -or
+        $all.items.rule.id -cnotcontains 'custom-release-smoke') {
+        throw 'Developer scan must report its own totals and leave the general cleanup list intact.'
+    }
+
+    $ids = @($targets.Keys)
+    $mixed = @{ rule_ids = @('clean-085', 'custom-release-smoke'); scope = 'developer' }
+    $null = Invoke-CleanupPost "$api/review" $mixed 400
+    $null = Invoke-CleanupPost "$api/execute" ($mixed + @{ dry_run = $true }) 400
+    $simulation = Invoke-CleanupPost "$api/execute" @{ rule_ids = $ids; dry_run = $true; scope = 'developer' }
+    $review = Invoke-CleanupPost "$api/review" @{ rule_ids = $ids; scope = 'developer' }
+    if (!$review.plan_id) { throw 'Developer review did not create a plan.' }
+    $discarded = Invoke-CleanupPost "$api/discard-review" @{ plan_id = $review.plan_id }
+    if (!$discarded.ok) { throw 'Developer review could not be discarded.' }
+    foreach ($report in @($simulation.report, $review.report)) {
+        if (!$report.dry_run -or $report.total_deleted_files -ne $targets.Count -or
+            $report.total_deleted_bytes -ne $expectedBytes -or $report.outcomes.Count -ne $targets.Count) {
+            throw 'Developer dry run and review must both match the isolated scan.'
+        }
+        foreach ($id in $ids) {
+            $outcome = $report.outcomes | Where-Object id -CEQ $id
+            if ($outcome.deleted_files -ne 1 -or $outcome.failed_files -ne 0) {
+                throw "Developer rule $id did not review exactly one cache file."
+            }
+        }
+    }
+    foreach ($path in $Fixture.contents.Keys) {
+        if ([IO.File]::ReadAllText($path) -cne $Fixture.contents[$path]) {
+            throw "Developer scan, dry run or review changed the fixture at $path."
+        }
+    }
+    # The two previews above resolved to these exact isolated files. Change
+    # one after review to verify the same protection on the new cache action.
+    $selection = @{ rule_ids = @('clean-071', 'clean-095'); scope = 'developer' }
+    $plan = Invoke-CleanupPost "$api/review" $selection
+    if (!$plan.plan_id -or $plan.report.total_deleted_files -ne 2) { throw 'Unexpected developer review.' }
+    [IO.File]::SetLastWriteTimeUtc($targets['clean-071'], [DateTime]::UtcNow)
+    $result = Invoke-CleanupPost "$api/confirm" @{ plan_id = $plan.plan_id }
+    $changed = $result.report.outcomes | Where-Object id -CEQ 'clean-071'
+    if ($result.report.total_deleted_files -ne 1 -or $changed.review.skipped_changed -ne 1 -or
+        [IO.File]::Exists($targets['clean-095'])) { throw 'Developer confirmation did not honor the reviewed selection.' }
+    foreach ($path in $Fixture.contents.Keys) {
+        if ($path -ne $targets['clean-095'] -and [IO.File]::ReadAllText($path) -cne $Fixture.contents[$path]) {
+            throw 'The developer confirmation changed an unrelated fixture.'
+        }
+    }
+    Write-Output 'Packaged desktop verified developer scope, age filtering, dry run, review and changed-target protection.'
+}
+
 function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $Files) {
     $api = "$BaseUrl/api/cleanup"
     $rules = (Invoke-RestMethod -Uri "$api/rules" -Headers $sessionHeaders -TimeoutSec 10).items.rule
@@ -297,9 +367,11 @@ try {
     $start = [Diagnostics.ProcessStartInfo]::new($portable)
     $start.WorkingDirectory = $scratch
     $start.Environment['LOCALAPPDATA'] = $profileDir
+    if ($VerifyCleanup) { $developerFixture = New-DeveloperCacheFixture $start $profileDir }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
+    if ($VerifyCleanup -and $Cli) { Test-DeveloperClients $Cli $start $developerFixture }
     foreach ($argument in @('--no-window', '--port', $port)) { $start.ArgumentList.Add([string]$argument) }
     $process = [Diagnostics.Process]::Start($start)
     $startupLine = $process.StandardOutput.ReadLineAsync()
@@ -386,6 +458,7 @@ try {
             throw 'The desktop accepted an invalid restore preview.'
         }
         Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
+        Test-DeveloperCache $baseUrl $developerFixture
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files

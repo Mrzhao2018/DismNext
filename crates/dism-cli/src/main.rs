@@ -46,6 +46,9 @@ enum Commands {
     },
     /// Scan all applicable space-recycle rules (read-only)
     Scan {
+        /// Only inspect recognized developer tool caches
+        #[arg(long)]
+        developer: bool,
         #[arg(long)]
         json: bool,
     },
@@ -272,12 +275,18 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Commands::Scan { json } => {
+        Commands::Scan { json, developer } => {
+            use dism_core::catalog::CleanupScope;
+            let rules = catalog.scoped_rules(if developer {
+                CleanupScope::Developer
+            } else {
+                CleanupScope::All
+            });
             if json {
-                let results = scan_all(&catalog.cleanup_rules, &sys);
+                let results = scan_all(&rules, &sys);
                 println!("{}", serde_json::to_string_pretty(&results)?);
             } else {
-                let scan = scan_all_with_summary(&catalog.cleanup_rules, &sys);
+                let scan = scan_all_with_summary(&rules, &sys);
                 println!(
                     "{:<10} {:<4} {:>12} {:>8} {:>8}  Name",
                     "ID", "Lv", "Candidates", "Locked", "Prot"

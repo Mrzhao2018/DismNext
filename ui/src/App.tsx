@@ -26,6 +26,8 @@ import {
   WeatherSunny24Regular,
 } from '@fluentui/react-icons';
 import {
+  type CleanupRulesPayload,
+  type CleanupScope,
   Lang,
   api,
   formatBytes,
@@ -35,7 +37,7 @@ import { ScanStatusBar } from './ScanStatusBar';
 import { MaintenanceProvider, MaintenanceStatusBar } from './MaintenanceJobs';
 import { useScanJob } from './useScanJob';
 import { navigationLabel } from './i18n';
-import { calculateRecommendedBytes } from './cleanupSelection';
+import { calculateRecommendedBytes, isDeveloperCacheRule } from './cleanupSelection';
 
 const SpaceRecycleView = lazy(() =>
   import('./views/SpaceRecycleView').then((m) => ({ default: m.SpaceRecycleView }))
@@ -234,11 +236,17 @@ const AppShell: React.FC<{
   const { data: cleanupData, setData: setCleanupData } = cleanup;
   const cleanupEntries = cleanupData?.items ?? null;
   const cleanupSummary = cleanupData?.summary ?? null;
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [developerData, setDeveloperData] = useState<CleanupRulesPayload | null>(null);
+  const developerEntries = useMemo(
+    () => developerData?.items ?? cleanupEntries?.filter(({ rule }) => isDeveloperCacheRule(rule)) ?? [],
+    [developerData, cleanupEntries]
+  );
   const { data: optGroups, setData: setOptGroups } = optimizer;
   const { data: snapshots, setData: setSnapshots, reload: refreshSnapshots } = snapshotList;
   const cleanupScan = useScanJob();
   const scanning = Boolean(cleanupScan.active);
-  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<{ scope: CleanupScope; message: string } | null>(null);
   const [elevating, setElevating] = useState(false);
   const [elevationRelaunching, setElevationRelaunching] = useState(false);
   const [elevateErr, setElevateErr] = useState<string | null>(null);
@@ -260,16 +268,24 @@ const AppShell: React.FC<{
     }
   };
 
-  const handleScan = async () => {
+  const handleScan = async (scope: CleanupScope = 'all') => {
     if (scanning) return;
     setScanError(null);
     try {
-      const res = await cleanupScan.run({ kind: 'cleanup_rules' });
-      if (res) setCleanupData({ items: res.items.map((rule) => ({ scanned: true, rule })), summary: res.summary });
+      const res = await cleanupScan.run({ kind: 'cleanup_rules', scope });
+      if (!res) return;
+      const data = { items: res.items.map((rule) => ({ scanned: true, rule })), summary: res.summary };
+      if (scope === 'developer') {
+        setDeveloperData(data);
+      } else {
+        setCleanupData(data);
+        setDeveloperData(null);
+      }
     } catch (error) {
-      setScanError(String(error));
+      setScanError({ scope, message: String(error) });
     }
   };
+  const cleanupScope = developerMode ? 'developer' : 'all';
 
   const recommendedBytes = useMemo(
     () => cleanupEntries && calculateRecommendedBytes(cleanupEntries, cleanupSummary),
@@ -510,8 +526,9 @@ const AppShell: React.FC<{
           {(scanning || tab === 'dashboard' || tab === 'cleanup') && (
             <ScanStatusBar store={cleanupScan.statusStore} cancelled={cleanupScan.cancelled} cancel={cleanupScan.cancel} lang={lang} />
           )}
-          {(tab === 'dashboard' || tab === 'cleanup') && scanError && resourceFeedback(
-            lang === 'zh' ? '扫描清理规则' : 'Scan cleanup rules', scanError, handleScan,
+          {(tab === 'dashboard' || tab === 'cleanup') && scanError &&
+            scanError.scope === (tab === 'dashboard' ? 'all' : cleanupScope) && resourceFeedback(
+            lang === 'zh' ? '扫描清理规则' : 'Scan cleanup rules', scanError.message, () => handleScan(scanError.scope),
           )}
           {(tab === 'dashboard' || (tab === 'cleanup' && cleanupEntries !== null)) && cleanup.error && cleanupFeedback(cleanup.error)}
           {(tab === 'dashboard' || (tab === 'snapshots' && snapshots !== null)) && snapshotList.error && snapshotFeedback(snapshotList.error)}
@@ -524,21 +541,28 @@ const AppShell: React.FC<{
               <Suspense fallback={viewLoading}>
               <SpaceRecycleView
                 visible={tab === 'cleanup'}
+                developerMode={developerMode}
+                onDeveloperModeChange={setDeveloperMode}
                 requestedRule={requestedRule}
                 onRuleOpened={setRequestedRule}
                 lang={lang}
-                entries={cleanupEntries}
-                summary={cleanupSummary}
-                recommendedBytes={recommendedBytes}
+                entries={developerMode ? developerEntries : cleanupEntries}
+                summary={developerMode ? developerData?.summary ?? null : cleanupSummary}
+                recommendedBytes={developerMode ? null : recommendedBytes}
                 scanning={scanning}
-                onScan={handleScan}
+                onScan={() => handleScan(cleanupScope)}
                 onEntriesUpdated={(items) => setCleanupData({ items, summary: null })}
                 onExecuted={async (sys) => {
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev));
                   setCleanupData((prev) => prev && { ...prev, summary: null });
-                  await handleScan();
+                  setDeveloperData(null);
+                  // Mutations invalidate both sets of results. A developer
+                  // rescan must not start an unrelated full-system scan.
+                  if (developerMode) await cleanup.reload();
+                  await handleScan(cleanupScope);
                 }}
                 onSystemTaskDone={async (sys) => {
+                  setDeveloperData(null);
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev));
                   setCleanupData((prev) => prev && { ...prev, summary: null });
                   await handleScan();
@@ -554,6 +578,7 @@ const AppShell: React.FC<{
                 visible={tab === 'diskmap'}
                 lang={lang}
                 onOpenRule={(id) => {
+                  setDeveloperMode(developerEntries.some(({ rule }) => rule.id === id));
                   setRequestedRule(id);
                   navigate('cleanup');
                 }}
@@ -574,8 +599,11 @@ const AppShell: React.FC<{
                 recommendedBytes={recommendedBytes}
                 snapshotCount={snapshots?.length ?? null}
                 scanning={scanning}
-                onScanCleanup={handleScan}
-                onNavigate={navigate}
+                onScanCleanup={() => handleScan('all')}
+                onNavigate={(target) => {
+                  if (target === 'cleanup') setDeveloperMode(false);
+                  navigate(target);
+                }}
                 onSystemUpdated={(sys) =>
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
                 }

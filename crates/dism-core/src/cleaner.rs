@@ -11,25 +11,21 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};
-use std::ffi::OsStr;
 use std::hash::{BuildHasher, RandomState};
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
-    INVALID_HANDLE_VALUE,
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
-};
+use windows_sys::Win32::Storage::FileSystem::DELETE;
 
 const MAX_PREVIEW_FILES: usize = 100;
 
 mod custom_procs;
+pub(crate) mod developer;
 mod lease;
 mod review;
 mod versions;
@@ -343,6 +339,7 @@ pub struct CleanupTargetTotals {
 struct CollectedFiles<'a> {
     preview_only: bool,
     custom_rule: bool,
+    require_single_link: bool,
     index: Option<(&'a ScanIndex<'a>, usize)>,
     targets: Vec<(TargetKey, CleanupPath, PreviewFile)>,
     version_guard: Option<Arc<VersionGuard>>,
@@ -390,6 +387,7 @@ impl CollectedFiles<'_> {
     fn cleanup_path(&self, path: &Path) -> CleanupPath {
         CleanupPath {
             path: path.to_path_buf(),
+            require_single_link: self.require_single_link,
             version_guard: self.version_guard.clone(),
             modified_before: self.modified_before,
         }
@@ -646,12 +644,14 @@ struct PlannedTarget {
 
 struct CleanupPath {
     path: PathBuf,
+    require_single_link: bool,
     version_guard: Option<Arc<VersionGuard>>,
     modified_before: Option<SystemTime>,
 }
 
 impl CleanupPath {
     fn retain_filters(&mut self, other: Self) {
+        self.require_single_link |= other.require_single_link;
         if self.version_guard.is_none() {
             self.version_guard = other.version_guard;
         }
@@ -835,6 +835,16 @@ fn collect_scan_targets<'a>(
             break;
         }
         match action {
+            Action::DeveloperCache { tool } => {
+                let Some(cutoff) = scan_time.checked_sub(Duration::from_secs(7 * 86_400)) else {
+                    continue;
+                };
+                files.modified_before = Some(cutoff);
+                files.require_single_link = true;
+                developer::collect(*tool, sys, &mut files, &mut seen_paths, &mut probe_budget);
+                files.require_single_link = false;
+                files.modified_before = None;
+            }
             Action::General {
                 root_path,
                 flags,
@@ -1337,24 +1347,12 @@ fn diagnose_file(path: &Path, path_str: &str) -> (FileStatus, Option<String>) {
         );
     }
 
-    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            DELETE,
-            0,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
-            std::ptr::null_mut(),
-        )
+    // Match the review handle, including Windows long-path handling for deep
+    // content-addressed caches and the no-follow flag on the final component.
+    let err = match crate::file_stamp::open_for_verification(path, false, DELETE, 0) {
+        Ok(_) => return (FileStatus::Ready, None),
+        Err(error) => error.raw_os_error().unwrap_or_default() as u32,
     };
-    if handle != INVALID_HANDLE_VALUE {
-        unsafe { CloseHandle(handle) };
-        return (FileStatus::Ready, None);
-    }
-
-    let err = unsafe { GetLastError() };
     if err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION {
         (
             FileStatus::Locked,
@@ -1852,7 +1850,10 @@ mod tests {
 
         for r in &catalog.cleanup_rules {
             assert!(
-                r.source == "dismnext-core" || r.source == "win11-modern" || r.source == "custom",
+                matches!(
+                    r.source.as_str(),
+                    "dismnext-core" | "win11-modern" | "developer-cache" | "custom"
+                ),
                 "Unexpected source '{}' on rule {}",
                 r.source,
                 r.id

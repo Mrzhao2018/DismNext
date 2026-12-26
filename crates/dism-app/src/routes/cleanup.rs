@@ -2,6 +2,7 @@ use super::{parse_query_param, read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanLane;
 use crate::state::AppState;
 use anyhow::Result;
+use dism_core::catalog::CleanupScope;
 use dism_core::cleaner::{
     execute_cleanup, is_deferred_system_task_proc, scan_all_with_summary, scan_custom_proc_name,
     scan_rule_preview, CleanupLease, CleanupReviewUnavailable, CleanupScanResult, ReviewedCleanup,
@@ -17,11 +18,15 @@ use tiny_http::{Method, Request};
 struct ExecuteReq {
     rule_ids: Vec<String>,
     dry_run: bool,
+    #[serde(default)]
+    scope: CleanupScope,
 }
 
 #[derive(Deserialize)]
 struct CleanupReviewReq {
     rule_ids: Vec<String>,
+    #[serde(default)]
+    scope: CleanupScope,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +92,7 @@ pub(super) fn handle(
         (&Method::Post, "/api/cleanup/execute") => {
             let payload: ExecuteReq = read_json_body(req)?;
             anyhow::ensure!(payload.dry_run, "Desktop cleanup requires a reviewed plan");
-            let rules = state.catalog.read().unwrap().cleanup_rules.clone();
+            let rules = selected_rules(state, payload.scope, &payload.rule_ids)?;
             let report = state.scan_jobs.run_inline(ScanLane::CleanupRules, || {
                 Ok(execute_cleanup(&rules, &payload.rule_ids, &sys, true))
             })?;
@@ -99,7 +104,7 @@ pub(super) fn handle(
         (&Method::Post, "/api/cleanup/review") => {
             let payload: CleanupReviewReq = read_json_body(req)?;
             let _lease = CleanupLease::try_acquire()?;
-            let rules = state.catalog.read().unwrap().cleanup_rules.clone();
+            let rules = selected_rules(state, payload.scope, &payload.rule_ids)?;
             let (plan, report) = ReviewedCleanup::prepare(&rules, &payload.rule_ids, &sys);
             let mut operation = state.try_cleanup()?;
             let plan_id = (!report.outcomes.is_empty())
@@ -215,6 +220,16 @@ pub(super) fn handle(
         }
         _ => unknown_endpoint(path),
     }
+}
+
+fn selected_rules(
+    state: &AppState,
+    scope: CleanupScope,
+    ids: &[String],
+) -> Result<Vec<dism_core::CleanupRule>> {
+    let catalog = state.catalog.read().unwrap();
+    catalog.validate_cleanup_selection(scope, ids)?;
+    Ok(catalog.scoped_rules(scope).into_owned())
 }
 
 pub(crate) fn cleanup_rules_stub_list(

@@ -4899,24 +4899,24 @@
     {
       "id": "clean-071",
       "name": {
-        "zh": "Rust Cargo 与 Go 构建缓存",
-        "en": "Rust Cargo & Go Build Cache"
+        "zh": "Rust · Cargo 下载包",
+        "en": "Rust · Cargo archives"
       },
       "group": {
         "zh": "开发者缓存",
         "en": "Developer Cache"
       },
       "description": {
-        "zh": "清理 Rust Cargo crate 下载归档缓存（registry\\cache）与 Go 编译器构建缓存（go-build）。",
-        "en": "Clears Rust Cargo crate archive caches (registry\\cache) and Go compiler build caches (go-build)."
+        "zh": "清理 registry\\cache 中至少 7 天未修改的 .crate 压缩包。保留源码、索引、工具链和项目构建目录。",
+        "en": "Removes .crate archives unchanged for 7 days in registry\\cache. Keeps sources, indexes, toolchains and project builds."
       },
       "warning": {
-        "zh": "清理后下次离线构建或首次重新编译相关依赖时将重新下载或生成构建缓存。",
-        "en": "Next build may need to re-download crate archives or rebuild Go packages."
+        "zh": "重新构建时可能需要联网下载依赖，离线构建可能失败。",
+        "en": "Builds may need to download dependencies again and can fail offline."
       },
       "level": 1,
       "work": null,
-      "source": "win11-modern",
+      "source": "developer-cache",
       "scans": [
         {
           "work": 10,
@@ -4925,50 +4925,13 @@
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "Or",
-            "children": [
-              {
-                "type": "FileExist",
-                "file_path": "%USERPROFILE%\\.cargo\\registry\\cache",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%CARGO_HOME%\\registry\\cache",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\go-build",
-                "wow64": null
-              }
-            ]
+            "type": "True"
           },
           "named_applicables": {},
           "actions": [
             {
-              "type": "General",
-              "root_path": "%USERPROFILE%\\.cargo\\registry\\cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%CARGO_HOME%\\registry\\cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%LOCALAPPDATA%\\go-build",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
+              "type": "DeveloperCache",
+              "tool": "Cargo"
             }
           ],
           "rescan": false,
@@ -5841,76 +5804,39 @@
     {
       "id": "clean-085",
       "name": {
-        "zh": "Node.js 包管理器缓存（npm / pnpm）",
-        "en": "Node.js Package Manager Cache (npm / pnpm)"
+        "zh": "Node.js · npm 下载缓存",
+        "en": "Node.js · npm download cache"
       },
       "group": {
         "zh": "开发者缓存",
         "en": "Developer Cache"
       },
       "description": {
-        "zh": "清理 npm-cache 与 pnpm-cache 中的离线依赖包 tarball 缓存。",
-        "en": "Clears cached package tarballs stored by npm and pnpm."
+        "zh": "清理 _cacache 中至少 7 天未修改的内容与索引文件。保留 _npx、全局工具和 node_modules。",
+        "en": "Removes content and index entries in _cacache unchanged for 7 days. Keeps _npx, global tools and node_modules."
       },
       "warning": {
-        "zh": "清理后首次执行 npm/pnpm install 将重新从网络下载所需依赖包。",
-        "en": "Next npm/pnpm install will re-download package archives from the registry."
+        "zh": "请先结束安装任务。下次安装可能需要联网，离线安装可能失败。",
+        "en": "Finish any installs first. The next install may require a network connection and can fail offline."
       },
-      "level": 2,
+      "level": 1,
       "work": null,
-      "source": "win11-modern",
+      "source": "developer-cache",
       "scans": [
         {
-          "work": 1,
+          "work": 10,
           "scan_type": null,
           "name_override": null,
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "Or",
-            "children": [
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\npm-cache",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%APPDATA%\\npm-cache",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\pnpm-cache",
-                "wow64": null
-              }
-            ]
+            "type": "True"
           },
           "named_applicables": {},
           "actions": [
             {
-              "type": "General",
-              "root_path": "%LOCALAPPDATA%\\npm-cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%APPDATA%\\npm-cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%LOCALAPPDATA%\\pnpm-cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
+              "type": "DeveloperCache",
+              "tool": "Npm"
             }
           ],
           "rescan": false,
@@ -5921,63 +5847,39 @@
     {
       "id": "clean-086",
       "name": {
-        "zh": "Python 包管理器缓存（uv / pip）",
-        "en": "Python Package Manager Cache (uv / pip)"
+        "zh": "Python · pip 下载缓存",
+        "en": "Python · pip HTTP cache"
       },
       "group": {
         "zh": "开发者缓存",
         "en": "Developer Cache"
       },
       "description": {
-        "zh": "清理 Python 包管理工具 uv 与 pip 下载的 wheel / 源码包本地缓存。",
-        "en": "Clears cached Python wheels and archives stored by uv and pip."
+        "zh": "清理 pip 的 http 和 http-v2 中至少 7 天未修改的响应缓存。保留已安装的包和虚拟环境。",
+        "en": "Removes pip responses in http and http-v2 unchanged for 7 days. Keeps installed packages and virtual environments."
       },
       "warning": {
-        "zh": "清理后首次执行 uv/pip install 将重新从网络下载包缓存。",
-        "en": "Next uv/pip install will re-download packages from PyPI/mirrors."
+        "zh": "下次安装可能需要从软件源重新下载。",
+        "en": "The next install may download packages from the index again."
       },
-      "level": 2,
+      "level": 1,
       "work": null,
-      "source": "win11-modern",
+      "source": "developer-cache",
       "scans": [
         {
-          "work": 1,
+          "work": 10,
           "scan_type": null,
           "name_override": null,
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "Or",
-            "children": [
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\uv\\cache",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\pip\\cache",
-                "wow64": null
-              }
-            ]
+            "type": "True"
           },
           "named_applicables": {},
           "actions": [
             {
-              "type": "General",
-              "root_path": "%LOCALAPPDATA%\\uv\\cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%LOCALAPPDATA%\\pip\\cache",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
+              "type": "DeveloperCache",
+              "tool": "PipHttp"
             }
           ],
           "rescan": false,
@@ -7023,6 +6925,135 @@
                 "*.chk"
               ],
               "excluded": []
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-095",
+      "name": {
+        "zh": "Node.js · pnpm 元数据",
+        "en": "Node.js · pnpm metadata"
+      },
+      "group": {
+        "zh": "开发者缓存",
+        "en": "Developer Cache"
+      },
+      "description": {
+        "zh": "清理 pnpm 缓存中至少 7 天未修改的包元数据。保留共享仓库、全局工具和项目依赖。",
+        "en": "Removes package metadata unchanged for 7 days from the pnpm cache. Keeps the shared store, global tools and project dependencies."
+      },
+      "warning": {
+        "zh": "查询版本时可能需要联网刷新元数据。",
+        "en": "Resolving package versions may require an online metadata refresh."
+      },
+      "level": 1,
+      "work": null,
+      "source": "developer-cache",
+      "scans": [
+        {
+          "work": 10,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "True"
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "DeveloperCache",
+              "tool": "Pnpm"
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-096",
+      "name": {
+        "zh": "Python · pip 本地构建包",
+        "en": "Python · pip wheel cache"
+      },
+      "group": {
+        "zh": "开发者缓存",
+        "en": "Developer Cache"
+      },
+      "description": {
+        "zh": "清理 pip 的 wheels 目录中至少 7 天未修改的 .whl 缓存。保留项目产物和虚拟环境。",
+        "en": "Removes .whl files unchanged for 7 days from the pip wheel cache. Keeps project outputs and virtual environments."
+      },
+      "warning": {
+        "zh": "下次安装可能需要重新编译扩展，请确认构建工具仍可用。",
+        "en": "The next install may recompile extensions and require the original build tools."
+      },
+      "level": 1,
+      "work": null,
+      "source": "developer-cache",
+      "scans": [
+        {
+          "work": 10,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "True"
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "DeveloperCache",
+              "tool": "PipWheels"
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-097",
+      "name": {
+        "zh": "Go · 编译缓存",
+        "en": "Go · build cache"
+      },
+      "group": {
+        "zh": "开发者缓存",
+        "en": "Developer Cache"
+      },
+      "description": {
+        "zh": "清理 Go 构建缓存中至少 7 天未修改的编译结果和索引。保留模块下载目录、源码和已安装的命令。",
+        "en": "Removes Go build outputs and index entries unchanged for 7 days. Keeps the module cache, sources and installed commands."
+      },
+      "warning": {
+        "zh": "下次构建需要重新编译部分依赖，耗时可能增加。",
+        "en": "The next build may take longer while dependencies are recompiled."
+      },
+      "level": 1,
+      "work": null,
+      "source": "developer-cache",
+      "scans": [
+        {
+          "work": 10,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "True"
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "DeveloperCache",
+              "tool": "Go"
             }
           ],
           "rescan": false,
