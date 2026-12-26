@@ -476,6 +476,15 @@ try {
         throw 'The portable EXE did not serve the embedded JavaScript asset.'
     }
     Test-EmbeddedEncoding $entryUrl
+    $stylesheets = [regex]::Matches($index.Content, '<link\b[^>]*\bhref="(?<css>/assets/[^"<>]+\.css)"')
+    if (!$stylesheets.Count) { throw 'The portable EXE did not link the desktop stylesheet.' }
+    foreach ($link in $stylesheets) {
+        $style = Invoke-WebRequest -Uri "$baseUrl$($link.Groups['css'].Value)" -TimeoutSec 5
+        if ($style.Headers['Content-Type'] -notmatch 'text/css' -or $style.RawContentLength -le 0) {
+            throw 'The portable EXE did not serve its embedded desktop stylesheet as CSS.'
+        }
+    }
+    Write-Output 'Portable desktop stylesheets loaded successfully.'
     foreach ($headers in @(
         @{},
         @{ 'X-DismNext-Token' = ('0' * 64) },

@@ -24,9 +24,9 @@ interface Props {
 }
 
 const useStyles = makeStyles({
-  stack: { display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 },
+  stack: { display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0, paddingTop: '4px' },
   line: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', minWidth: 0 },
-  muted: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
+  muted: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200 },
   selectors: {
     display: 'grid',
     gridTemplateColumns: 'minmax(0, 1.25fr) repeat(2, minmax(0, 1fr))',
@@ -41,24 +41,30 @@ const useStyles = makeStyles({
     '@media (max-width: 920px)': { gridColumn: '1 / -1' },
   },
   summary: {
-    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px 24px',
-    borderRadius: tokens.borderRadiusLarge, backgroundColor: tokens.colorNeutralBackground2,
-    padding: '12px 16px', fontVariantNumeric: 'tabular-nums',
+    display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 166px), 1fr))', gap: '12px 20px',
+    borderRadius: tokens.borderRadiusLarge, backgroundColor: tokens.colorBrandBackground2,
+    padding: '14px 18px', fontVariantNumeric: 'tabular-nums',
+    '& > div': { display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '4px' },
   },
   empty: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center',
-    gap: '10px', padding: '32px 16px', overflowWrap: 'anywhere',
+    gap: '12px', padding: '32px 18px', overflowWrap: 'anywhere',
+    backgroundColor: tokens.colorNeutralBackground2, borderRadius: tokens.borderRadiusLarge,
+    '& > svg': {
+      color: tokens.colorBrandForeground1, backgroundColor: tokens.colorBrandBackground2,
+      padding: '14px', borderRadius: '50%', boxSizing: 'content-box',
+    },
   },
-  path: { fontFamily: 'Consolas, monospace', overflowWrap: 'anywhere', minWidth: 0 },
+  path: { fontFamily: tokens.fontFamilyMonospace, overflowWrap: 'anywhere', minWidth: 0 },
   rows: {
     display: 'flex', flexDirection: 'column', height: 'clamp(184px, 34vh, 420px)',
     borderRadius: tokens.borderRadiusMedium, overflow: 'hidden',
-    border: '1px solid ' + tokens.colorNeutralStroke2,
   },
   row: {
     display: 'grid', alignItems: 'center', gap: '8px', padding: '8px 12px',
     gridTemplateColumns: 'minmax(0, 1fr) 96px 96px 110px 94px',
-    borderBottom: '1px solid ' + tokens.colorNeutralStroke2, fontVariantNumeric: 'tabular-nums',
+    borderBottom: '1px solid ' + tokens.colorNeutralStroke3, fontVariantNumeric: 'tabular-nums',
+    ':hover': { backgroundColor: tokens.colorNeutralBackground2 },
     fontSize: tokens.fontSizeBase200,
     '@media (min-width: 451px) and (max-width: 760px)': {
       gridTemplateColumns: 'repeat(3, minmax(0, 1fr)) 78px', gap: '4px', padding: '8px',
@@ -227,9 +233,9 @@ function Results({ data, history, lang, onRule }: {
           </div>
         </div>
         <div className={styles.controls}>
-          {!files && <Button size="small" icon={<ArrowTrendingLines20Regular />} title={showTrend}
+          {!files && <Button size="small" appearance="subtle" icon={<ArrowTrendingLines20Regular />} title={showTrend}
             aria-label={showTrend + ' · ' + row.path} onClick={() => { setTrendPath(row.path); setPanel('trend'); }} />}
-          {absolute && <Button size="small" icon={<FolderOpen16Regular />} title={openFolder}
+          {absolute && <Button size="small" appearance="subtle" icon={<FolderOpen16Regular />} title={openFolder}
             aria-label={openFolder + ' · ' + row.path} onClick={() => void reveal(absolute)} />}
         </div>
       </div>
@@ -237,7 +243,7 @@ function Results({ data, history, lang, onRule }: {
   }
 
   return <>
-    <TabList size="small" className={styles.line} selectedValue={panel}
+    <TabList size="small" className={styles.line} selectedValue={panel} aria-label={zh ? '空间变化' : 'Space changes'}
       onTabSelect={(_, { value }) => { setPanel(value as Panel); setSearch(''); setError(''); }}>
       <Tab value="folders">{zh ? '目录变化' : 'Folder changes'} ({data.directory_changes})</Tab>
       <Tab value="files">{zh ? '新上榜大文件' : 'Newly listed files'} ({data.large_file_changes})</Tab>
@@ -346,7 +352,7 @@ export function DiskHistoryDialog({ lang, initialId, targetPath, onClose, onCapt
             </option>)}
           </Select>
         </Field>
-        <Button icon={<Delete16Regular />} disabled={!active} title={removeText} aria-label={removeText}
+        <Button appearance="subtle" icon={<Delete16Regular />} disabled={!active} title={removeText} aria-label={removeText}
           onClick={() => { setError(''); setPending(active); }} />
       </div>
     );
@@ -355,9 +361,9 @@ export function DiskHistoryDialog({ lang, initialId, targetPath, onClose, onCapt
   const delta = after && before ? after.total_bytes - before.total_bytes : 0;
   return (
     <Dialog open onOpenChange={(_, { open }) => { if (!open && !pending) onClose(); }}>
-      <DialogSurface style={{ width: 'min(1100px, 96vw)', maxWidth: '96vw', maxHeight: '94vh' }}>
+      <DialogSurface style={{ width: after ? 'min(1100px, 96vw)' : 'min(620px, 96vw)', maxWidth: '96vw', maxHeight: '94vh' }}>
         <DialogBody style={{ maxHeight: 'calc(94vh - 50px)' }}>
-          <DialogTitle>{zh ? '磁盘变化对比' : 'Disk usage comparison'}</DialogTitle>
+          <DialogTitle>{zh ? '空间变化' : 'Space changes'}</DialogTitle>
           <DialogContent>
             <div className={styles.stack}>
               {!listing.data ? <Loading lang={lang} {...listing} /> : after ? (

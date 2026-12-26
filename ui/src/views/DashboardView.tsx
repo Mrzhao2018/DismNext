@@ -1,5 +1,5 @@
 import { useMaintenance } from '../MaintenanceJobs';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Badge,
   Button,
@@ -11,25 +11,16 @@ import {
   DialogTitle,
   Spinner,
   Text,
-  makeStyles,
   tokens,
 } from '@fluentui/react-components';
 import {
-  Apps24Regular,
-  ArrowClockwise20Regular,
-  ArrowDownload20Regular,
-  Broom24Regular,
-  DataPie24Regular,
-  DeveloperBoardRegular,
-  DocumentText24Regular,
-  HardDriveRegular,
-  History24Regular,
-  PlayRegular,
-  PuzzlePieceRegular,
-  Rocket24Regular,
-  Settings24Regular,
-  ToolboxRegular,
+  AppsRegular, ArrowClockwise20Regular, ArrowDownload20Regular, ArrowRightRegular,
+  ArrowUpRightRegular, BoxRegular, BroomRegular, ChevronRightRegular, DeveloperBoardRegular,
+  DocumentTextRegular, HistoryRegular, InfoRegular, PuzzlePieceRegular, RocketRegular, SearchRegular,
+  SettingsRegular, ToolboxRegular,
 } from '@fluentui/react-icons';
+import { DriveIllustration } from './DriveIllustration';
+import './overview.css';
 import {
   AppxPackageInfo,
   CleanupRuleEntry,
@@ -66,80 +57,10 @@ interface Props {
   snapshotCount: number | null;
   scanning: boolean;
   onScanCleanup: () => Promise<void>;
+  onRefreshSystem: () => Promise<void>;
   onNavigate: (tab: DashboardTargetTab) => void;
   onSystemUpdated: (sys: SystemInfo) => void;
 }
-
-const useStyles = makeStyles({
-  root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    gap: '12px',
-    overflowY: 'auto',
-    paddingRight: '4px',
-  },
-  heroCard: {
-    padding: '18px 20px',
-    borderRadius: tokens.borderRadiusXLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '12px',
-    flexShrink: 0,
-  },
-  heroTop: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: '12px',
-  },
-  gaugeTrack: {
-    width: '100%',
-    height: '12px',
-    borderRadius: '999px',
-    backgroundColor: tokens.colorNeutralBackground4,
-    overflow: 'hidden',
-    display: 'flex',
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-    gap: '12px',
-    '@media (max-width: 1180px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
-    '@media (max-width: 820px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
-  },
-  card: {
-    padding: '16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    gap: '12px',
-    minHeight: '170px',
-  },
-  cardHeader: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '8px',
-  },
-  cardTitleWrap: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-  },
-  pillsWrap: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '6px',
-  },
-});
 
 const KEY_FEATURES = [
   { id: 'Microsoft-Windows-Subsystem-Linux', label: 'WSL' },
@@ -159,16 +80,17 @@ export const DashboardView: React.FC<Props> = ({
   snapshotCount,
   scanning,
   onScanCleanup,
+  onRefreshSystem,
   onNavigate,
   onSystemUpdated,
 }) => {
   const { active: activeMaintenance, run: runMaintenance } = useMaintenance();
-  const styles = useStyles();
+  const [showDetails, setShowDetails] = useState(false);
   const [loadingStats, setLoadingStats] = useState(true);
   const [driverPayload, setDriverPayload] = useState<DriverListPayload | null>(null);
-  const [features, setFeatures] = useState<WindowsFeatureInfo[]>([]);
-  const [startupItems, setStartupItems] = useState<StartupItem[]>([]);
-  const [appxPackages, setAppxPackages] = useState<AppxPackageInfo[]>([]);
+  const [features, setFeatures] = useState<WindowsFeatureInfo[] | null>(null);
+  const [startupItems, setStartupItems] = useState<StartupItem[] | null>(null);
+  const [appxPackages, setAppxPackages] = useState<AppxPackageInfo[] | null>(null);
   const [sysTaskStatus, setSysTaskStatus] = useState<SystemTaskStatus | null>(null);
   const [taskRunning, setTaskRunning] = useState(false);
   const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
@@ -200,7 +122,7 @@ export const DashboardView: React.FC<Props> = ({
     URL.revokeObjectURL(url);
   };
 
-  const loadMetrics = async () => {
+  const loadMetrics = useCallback(async (refresh = false) => {
     setLoadingStats(true);
     try {
       const [drvRes, featRes, stRes, appxRes, taskRes] = await Promise.allSettled([
@@ -209,20 +131,21 @@ export const DashboardView: React.FC<Props> = ({
         api.getStartupItems(),
         api.getAppxPackages(),
         api.getSysTaskStatus(),
+        refresh ? onRefreshSystem() : undefined,
       ]);
-      if (drvRes.status === 'fulfilled') setDriverPayload(drvRes.value);
-      if (featRes.status === 'fulfilled') setFeatures(featRes.value.features);
-      if (stRes.status === 'fulfilled') setStartupItems(stRes.value.items);
-      if (appxRes.status === 'fulfilled') setAppxPackages(appxRes.value.packages);
-      if (taskRes.status === 'fulfilled') setSysTaskStatus(taskRes.value);
+      setDriverPayload(drvRes.status === 'fulfilled' ? drvRes.value : null);
+      setFeatures(featRes.status === 'fulfilled' ? featRes.value.features : null);
+      setStartupItems(stRes.status === 'fulfilled' ? stRes.value.items : null);
+      setAppxPackages(appxRes.status === 'fulfilled' ? appxRes.value.packages : null);
+      setSysTaskStatus(taskRes.status === 'fulfilled' ? taskRes.value : null);
     } finally {
       setLoadingStats(false);
     }
-  };
+  }, [onRefreshSystem]);
 
   useEffect(() => {
     void loadMetrics();
-  }, []);
+  }, [loadMetrics]);
 
   const handleRunComponentCleanup = async () => {
     setConfirmCleanupOpen(false);
@@ -243,357 +166,185 @@ export const DashboardView: React.FC<Props> = ({
     }
   };
 
+  const zh = lang === 'zh';
   const disk = sysPayload?.system.system_disk;
-  const pendingScan = lang === 'zh' ? '待扫描' : 'Pending scan';
-  const usedPct = disk && disk.total_bytes > 0 ? (disk.used_bytes / disk.total_bytes) * 100 : 0;
-
-  const enabledStartups = startupItems.filter((s) => s.enabled).length;
-  const bloatwareCount = appxPackages.filter((p) => p.category === 'bloatware').length;
-  const totalOptItems = sysPayload?.catalog.optimization_items_total ?? '—';
-  const featureByName = new Map(features.map((f) => [f.name, f]));
+  const percent = disk && disk.total_bytes > 0
+    ? Math.max(0, Math.min(100, 100 * disk.used_bytes / disk.total_bytes)) : null;
+  const drive = disk?.root.replace(/[\\/]+$/, '') ?? '—';
+  const startups = startupItems?.filter((item) => item.enabled).length;
+  const optional = appxPackages?.filter((item) => item.category === 'bloatware').length;
+  const enabled = features?.filter((item) => item.enabled).length;
+  const rules = cleanupEntries?.length;
+  const stats = [
+    {
+      tab: 'startup', icon: <RocketRegular />, tone: 'orange',
+      title: zh ? '开机启动项' : 'Startup',
+      amount: startups, unit: zh ? '项启用' : 'enabled',
+      detail: startupItems && (zh ? '共 ' + startupItems.length + ' 个启动项' : startupItems.length + ' startup entries'),
+    },
+    {
+      tab: 'appx', icon: <AppsRegular />, tone: 'violet',
+      title: zh ? '商店应用' : 'Store apps',
+      amount: appxPackages?.length, unit: zh ? '个应用' : 'apps',
+      detail: appxPackages && (zh ? '其中 ' + optional + ' 个可选预装' : optional + ' optional preinstalled apps'),
+    },
+    {
+      tab: 'drivers', icon: <DeveloperBoardRegular />, tone: 'blue',
+      title: zh ? '第三方驱动' : 'Drivers',
+      amount: driverPayload?.drivers.length, unit: zh ? '个驱动' : 'drivers',
+      detail: driverPayload && (zh ? driverPayload.outdated_count + ' 个旧版 · ' : driverPayload.outdated_count + ' older · ') + formatBytes(driverPayload.outdated_bytes),
+    },
+    {
+      tab: 'features', icon: <PuzzlePieceRegular />, tone: 'teal',
+      title: zh ? '可选功能' : 'Features',
+      amount: enabled, unit: zh ? '项启用' : 'enabled',
+      detail: features && (zh ? '共 ' + features.length + ' 项 Windows 功能' : features.length + ' Windows features'),
+    },
+  ] as const;
+  const tools = [
+    { key: 'optimize', title: zh ? '系统优化' : 'Optimization', icon: <SettingsRegular />,
+      detail: zh ? (sysPayload?.catalog.optimization_items_total ?? '—') + ' 项优化设置' : (sysPayload?.catalog.optimization_items_total ?? '—') + ' settings',
+      open: () => onNavigate('optimize') },
+    { key: 'rescue', title: zh ? '系统急救箱' : 'Rescue center', icon: <ToolboxRegular />,
+      detail: zh ? '检查与修复系统' : 'Check and repair', open: () => onNavigate('rescue') },
+    { key: 'snapshots', title: zh ? '快照回滚' : 'Snapshots', icon: <HistoryRegular />,
+      detail: zh ? (snapshotCount ?? '—') + ' 份快照' : (snapshotCount ?? '—') + ' saved', open: () => onNavigate('snapshots') },
+    { key: 'winsxs', title: zh ? '组件清理' : 'Component cleanup', icon: <BoxRegular />,
+      detail: zh ? '清理旧版 WinSxS' : 'WinSxS cleanup', open: () => setConfirmCleanupOpen(true) },
+  ];
+  const startScan = () => {
+    onNavigate('cleanup');
+    void onScanCleanup();
+  };
+  const scanned = candidateBytes !== null;
 
   return (
-    <div className={styles.root}>
+    <div className="overview">
       {reportError && <Text role="alert" style={{ color: tokens.colorPaletteRedForeground1 }}>{reportError}</Text>}
-      <div className={styles.heroCard}>
-        <div className={styles.heroTop}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <HardDriveRegular style={{ fontSize: 24, color: tokens.colorBrandForeground1 }} />
-              <Text size={500} weight="bold">
-                {lang === 'zh' ? '系统健康总览仪表盘' : 'System Maintenance Dashboard'}
-              </Text>
-              {loadingStats && <Spinner size="tiny" />}
+      <div className="overview-top">
+        <section className="overview-hero">
+          <DriveIllustration />
+          <div className="overview-copy">
+            <div className="overview-kicker"><BroomRegular/>{zh ? '空间回收' : 'Storage cleanup'}</div>
+            <h2>{scanned
+              ? zh ? '发现 ' + formatBytes(candidateBytes) + ' 候选文件' : formatBytes(candidateBytes) + ' found'
+              : zh ? '查找可清理的文件' : 'Find files to clean'}</h2>
+            <p>{scanned
+              ? (zh ? '各盘已去重，推荐清理 ' : 'Across drives. Recommended: ') + (recommendedBytes === null ? '—' : formatBytes(recommendedBytes))
+              : zh ? '检查' + (rules == null ? '' : ' ' + rules + ' 条') + '清理规则，确认后才会删除文件。'
+              : 'Review ' + (rules ?? '') + ' rules before removing any files.'}</p>
+            <div className="overview-actions">
+              <Button size="large" appearance="primary" icon={scanning ? <Spinner size="tiny" /> : scanned ? <ArrowRightRegular /> : <SearchRegular />}
+                disabled={scanning} onClick={scanned ? () => onNavigate('cleanup') : startScan}>
+                {scanning ? zh ? '正在扫描…' : 'Scanning…' : scanned ? zh ? '查看结果' : 'View results' : zh ? '开始扫描' : 'Start scan'}
+              </Button>
+              <Button appearance="transparent" disabled={scanning} onClick={scanned ? startScan : () => onNavigate('cleanup')}
+                icon={<ChevronRightRegular />} iconPosition="after">
+                {scanned ? zh ? '重新扫描' : 'Rescan' : zh ? '查看规则' : 'View rules'}
+              </Button>
             </div>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {disk
-                ? lang === 'zh'
-                  ? `系统盘 ${disk.root} · 总容量 ${formatBytes(disk.total_bytes)} · 已用 ${formatBytes(disk.used_bytes)} (${usedPct.toFixed(1)}%) · 剩余 ${formatBytes(disk.free_bytes)}`
-                  : `System Drive ${disk.root} · ${formatBytes(disk.used_bytes)} used (${usedPct.toFixed(1)}%) · ${formatBytes(disk.free_bytes)} free of ${formatBytes(disk.total_bytes)}`
-                : 'Loading storage info...'}
-            </Text>
           </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              appearance="primary"
-              icon={scanning ? <Spinner size="tiny" /> : <Broom24Regular />}
-              disabled={scanning}
-              onClick={async () => {
-                await onScanCleanup();
-                onNavigate('cleanup');
-              }}
-            >
-              {scanning
-                ? lang === 'zh'
-                  ? '正在扫描...'
-                  : 'Scanning...'
-                : lang === 'zh'
-                ? '扫描清理候选项'
-                : 'Scan for Cleanup Candidates'}
-            </Button>
-            <Button
-              appearance="outline"
-              icon={<DataPie24Regular />}
-              onClick={() => onNavigate('diskmap')}
-            >
-              {lang === 'zh' ? '空间分布分析' : 'Space Analyzer'}
-            </Button>
-            <Button
-              appearance="outline"
-              icon={reportLoading ? <Spinner size="tiny" /> : <DocumentText24Regular />}
-              disabled={reportLoading}
-              onClick={() => void handleExportReport()}
-            >
-              {reportLoading
-                ? lang === 'zh'
-                  ? '生成报告中...'
-                  : 'Generating...'
-                : lang === 'zh'
-                ? '导出体检报告'
-                : 'Health Report'}
-            </Button>
-            <Button
-              appearance="subtle"
-              icon={<ArrowClockwise20Regular />}
-              disabled={loadingStats}
-              onClick={loadMetrics}
-            >
-              {lang === 'zh' ? '刷新指标' : 'Refresh'}
-            </Button>
+        </section>
+        <section className="overview-storage overview-surface">
+          <div className="overview-bar">
+            <h2>{zh ? '系统盘' : 'System drive'} ({drive})</h2>
+            <Button appearance="transparent" icon={<ArrowUpRightRegular />} iconPosition="after"
+              onClick={() => onNavigate('diskmap')}>{zh ? '空间分析' : 'Analyze'}</Button>
           </div>
-        </div>
-
-        {disk && (
-          <div className={styles.gaugeTrack}>
-            <div style={{ width: `${usedPct}%`, backgroundColor: tokens.colorBrandBackground }} />
+          <div className="overview-usage">
+            <div className="overview-ring">
+              <svg viewBox="0 0 128 128" aria-hidden>
+                <defs><linearGradient id="ringFill" x1="1" y1=".25" x2="0" y2=".8">
+                  <stop stopColor="#574de2" /><stop offset="1" stopColor="#9684fc" />
+                </linearGradient></defs>
+                <circle cx="64" cy="64" r="56" stroke="var(--colorNeutralBackground4)" />
+                {!!percent && <circle transform="rotate(-90 64 64)" cx="64" cy="64" r="56" pathLength="100"
+                  strokeDasharray={percent + ' 100'} strokeLinecap={percent > 96 ? 'butt' : 'round'} stroke="url(#ringFill)" />}
+              </svg>
+              <div><strong>{percent == null ? '—' : percent.toFixed(1) + '%'}</strong><span>{zh ? '已使用' : 'Used'}</span></div>
+            </div>
+            <dl>
+              <div><dt><i />{zh ? '已用' : 'Used'}</dt><dd>{disk ? formatBytes(disk.used_bytes) : '—'}</dd></div>
+              <div><dt><i />{zh ? '可用' : 'Free'}</dt><dd>{disk ? formatBytes(disk.free_bytes) : '—'}</dd></div>
+              <div><dt>{zh ? '总容量' : 'Total'}</dt><dd>{disk ? formatBytes(disk.total_bytes) : '—'}</dd></div>
+            </dl>
           </div>
-        )}
+        </section>
       </div>
 
-      <div className={styles.grid}>
-        {/* Card 1: Space Recycle */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <Broom24Regular style={{ color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? '空间回收' : 'Space Recycle'}
-                </Text>
-              </div>
-              <Badge appearance="tint" color="informative">
-                {cleanupEntries?.length ?? '—'} {lang === 'zh' ? '条适用规则' : 'applicable rules'}
-              </Badge>
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text size={400} weight="semibold">
-                {lang === 'zh' ? '全部候选' : 'All candidates'} · {candidateBytes === null ? pendingScan : formatBytes(candidateBytes)}
-              </Text>
-              <Text weight="semibold" style={{ color: tokens.colorBrandForeground1 }}>
-                {lang === 'zh' ? '其中推荐项 (L3)' : 'Recommended subset (L3)'} · {recommendedBytes === null ? pendingScan : formatBytes(recommendedBytes)}
-              </Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {lang === 'zh'
-                  ? '各盘合计，已去重。推荐项不含系统任务。'
-                  : 'Deduplicated across drives. Recommendations exclude system tasks.'}
-              </Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {sysTaskStatus
-                  ? lang === 'zh'
-                    ? `Installer 孤立安装包：${sysTaskStatus.orphaned_installer_count} 个 (${formatBytes(sysTaskStatus.orphaned_installer_bytes)})`
-                    : `Orphaned MSI/MSP caches: ${sysTaskStatus.orphaned_installer_count} (${formatBytes(sysTaskStatus.orphaned_installer_bytes)})`
-                  : lang === 'zh'
-                  ? '支持 Dry-Run 模拟与只读锁定预判'
-                  : 'Supports Dry-Run diagnostics'}
-              </Text>
-            </div>
+      <section>
+        <div className="overview-bar overview-heading">
+          <h2>{zh ? '管理概览' : 'At a glance'}</h2>
+          <div className="overview-buttons">
+            <Button appearance="subtle" icon={<InfoRegular />} onClick={() => setShowDetails(true)}>
+              {zh ? '更多信息' : 'Details'}
+            </Button>
+            <Button appearance="subtle" icon={loadingStats ? <Spinner size="tiny" /> : <ArrowClockwise20Regular />}
+              disabled={loadingStats} onClick={() => void loadMetrics(true)}>{zh ? '刷新' : 'Refresh'}</Button>
           </div>
-          <Button appearance="outline" onClick={() => onNavigate('cleanup')}>
-            {lang === 'zh' ? '进入空间回收' : 'Open Space Recycle'}
-          </Button>
         </div>
+        <div className="overview-cards">
+          {stats.map((stat) => (
+            <button key={stat.tab} type="button" className="overview-surface overview-stat"
+              onClick={() => onNavigate(stat.tab)}>
+              <span className="overview-stat-head"><span className={'overview-icon ' + stat.tone}>{stat.icon}</span>{stat.title}<ChevronRightRegular /></span>
+              <span className="overview-count"><strong>{stat.amount ?? '—'}</strong>{stat.unit}</span>
+              <span className="overview-detail">{stat.detail ?? (loadingStats ? zh ? '正在读取…' : 'Loading…' : zh ? '未能读取，点击查看' : 'Unavailable · Open')}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <section>
+        <div className="overview-bar overview-heading">
+          <h2>{zh ? '维护工具' : 'Maintenance'}</h2>
+          <Button appearance="subtle" disabled={reportLoading} icon={reportLoading ? <Spinner size="tiny" /> : <DocumentTextRegular />}
+            onClick={handleExportReport}>{reportLoading ? zh ? '正在生成…' : 'Generating…' : zh ? '导出体检报告' : 'Health report'}</Button>
+        </div>
+        <div className="overview-tools overview-surface">
+          {tools.map((tool) => <button type="button" key={tool.key} onClick={tool.open}
+            disabled={tool.key === 'winsxs' && (taskRunning || !!activeMaintenance)}>
+            {tool.key === 'winsxs' && taskRunning ? <Spinner size="tiny" /> : tool.icon}
+            <span><strong>{tool.title}</strong><small>{tool.detail}</small></span>
+          </button>)}
+        </div>
+        {taskFeedback && <pre className="overview-feedback" role="status">{taskFeedback}</pre>}
+      </section>
 
-        {/* Card 2: Driver Manager & Backup */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <DeveloperBoardRegular style={{ fontSize: 22, color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? '驱动管理与备份' : 'Driver Manager'}
-                </Text>
+      <Dialog open={showDetails} onOpenChange={(_, d) => setShowDetails(d.open)}>
+        <DialogSurface className="dn-dialog">
+          <DialogBody>
+            <DialogTitle>{zh ? '存储与 Windows 功能' : 'Storage and Windows features'}</DialogTitle>
+            <DialogContent>
+              <div className="dn-options" aria-busy={loadingStats}>
+                <div className="dn-setting">
+                  <span>{zh ? '第三方驱动总占用' : 'All third-party drivers'}</span>
+                  <strong>{driverPayload ? formatBytes(driverPayload.total_bytes) : '—'}</strong>
+                </div>
+                <div className="dn-setting">
+                  <span>{zh ? '可能未被引用的安装缓存' : 'Potentially unused installer files'}</span>
+                  <strong>{sysTaskStatus ? sysTaskStatus.orphaned_installer_count + (zh ? ' 个 · ' : ' files · ') + formatBytes(sysTaskStatus.orphaned_installer_bytes) : '—'}</strong>
+                </div>
+                <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>{zh
+                  ? '安装缓存可能用于修复或卸载软件，建议保留。'
+                  : 'Keep installer files for future repairs and uninstalls.'}</Text>
+                <div className="dn-setting"><span>CompactOS</span>
+                  <strong>{!sysTaskStatus ? '—' : sysTaskStatus.compact_os_enabled ? (zh ? '已开启' : 'On') : (zh ? '未开启' : 'Off')}</strong>
+                </div>
+                {KEY_FEATURES.map(({ id, label }) => {
+                  const feature = features?.find((item) => item.name === id);
+                  return feature && <div key={id} className="dn-setting">
+                    <span>{label}</span>
+                    <Badge color={feature.enabled ? 'success' : 'subtle'} appearance="tint">
+                      {feature.enabled ? (zh ? '已启用' : 'Enabled') : (zh ? '未启用' : 'Disabled')}
+                    </Badge>
+                  </div>;
+                })}
               </div>
-              {driverPayload && driverPayload.outdated_count > 0 && (
-                <Badge appearance="tint" color="warning">
-                  {driverPayload.outdated_count}{' '}
-                  {lang === 'zh' ? '个可清理旧驱动' : 'outdated'}
-                </Badge>
-              )}
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text size={600} weight="bold">
-                {driverPayload ? driverPayload.drivers.length : '—'}{' '}
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {driverPayload
-                    ? `${lang === 'zh' ? '个第三方驱动' : 'oem drivers'} (${formatBytes(driverPayload.total_bytes)})`
-                    : ''}
-                </Text>
-              </Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {driverPayload
-                  ? lang === 'zh'
-                    ? `检测到 ${driverPayload.outdated_count} 个历史旧版本 (${formatBytes(driverPayload.outdated_bytes)})，支持一键备份整包`
-                    : `${driverPayload.outdated_count} outdated duplicates (${formatBytes(driverPayload.outdated_bytes)})`
-                  : 'Loading DriverStore...'}
-              </Text>
-            </div>
-          </div>
-          <Button appearance="outline" onClick={() => onNavigate('drivers')}>
-            {lang === 'zh' ? '驱动备份与去重清理' : 'Manage & Backup Drivers'}
-          </Button>
-        </div>
-
-        {/* Card 3: Startup & AppX */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <Rocket24Regular style={{ color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? '启动项与预装应用' : 'Startup & AppX'}
-                </Text>
-              </div>
-              <Badge appearance="tint" color={bloatwareCount > 0 ? 'warning' : 'success'}>
-                {bloatwareCount} {lang === 'zh' ? '个可精简预装' : 'bloatware'}
-              </Badge>
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text size={600} weight="bold">
-                {enabledStartups}/{startupItems.length}{' '}
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {lang === 'zh' ? '开机自启项启用中' : 'startup items enabled'}
-                </Text>
-              </Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {lang === 'zh'
-                  ? `已识别 ${appxPackages.length} 个 UWP/MSIX 应用（含系统核心保护锁）`
-                  : `${appxPackages.length} AppX packages detected`}
-              </Text>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button style={{ flex: 1 }} appearance="outline" onClick={() => onNavigate('startup')}>
-              {lang === 'zh' ? '启动项管理' : 'Startup'}
-            </Button>
-            <Button
-              style={{ flex: 1 }}
-              appearance="outline"
-              icon={<Apps24Regular />}
-              onClick={() => onNavigate('appx')}
-            >
-              {lang === 'zh' ? '预装应用' : 'AppX'}
-            </Button>
-          </div>
-        </div>
-
-        {/* Card 4: Windows Optional Features */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <PuzzlePieceRegular style={{ fontSize: 22, color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? 'Windows 可选功能' : 'Optional Features'}
-                </Text>
-              </div>
-              <Badge appearance="tint" color="brand">
-                {features.filter((f) => f.enabled).length}/{features.length}
-              </Badge>
-            </div>
-            <div className={styles.pillsWrap} style={{ marginTop: 10 }}>
-              {KEY_FEATURES.map((kf) => {
-                const info = featureByName.get(kf.id);
-                const enabled = Boolean(info?.enabled);
-                return (
-                  <Badge
-                    key={kf.id}
-                    size="small"
-                    appearance={enabled ? 'filled' : 'outline'}
-                    color={enabled ? 'success' : 'subtle'}
-                  >
-                    {kf.label}: {enabled ? 'ON' : 'OFF'}
-                  </Badge>
-                );
-              })}
-            </div>
-          </div>
-          <Button appearance="outline" onClick={() => onNavigate('features')}>
-            {lang === 'zh' ? '开关 WSL / Hyper-V / .NET 3.5' : 'Configure Windows Features'}
-          </Button>
-        </div>
-
-        {/* Card 5: System Tasks & CompactOS */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <ToolboxRegular style={{ fontSize: 22, color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? '系统级重型维护' : 'System Tasks & CompactOS'}
-                </Text>
-              </div>
-              {sysTaskStatus && (
-                <Badge
-                  appearance="tint"
-                  color={sysTaskStatus.compact_os_enabled ? 'success' : 'subtle'}
-                >
-                  CompactOS:{' '}
-                  {sysTaskStatus.compact_os_enabled
-                    ? lang === 'zh'
-                      ? '已压缩'
-                      : 'Active'
-                    : lang === 'zh'
-                    ? '未开启'
-                    : 'Off'}
-                </Badge>
-              )}
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {lang === 'zh'
-                  ? '直接调用 Windows 原生 DISM 组件清理、CompactOS 与 VSS 卷影复制清理。'
-                  : 'Run native DISM component store cleanup, CompactOS, or VSS shadow copy cleanup.'}
-              </Text>
-              {taskFeedback && (
-                <Text
-                  size={100}
-                  style={{ fontFamily: 'Consolas, monospace', color: tokens.colorBrandForeground1 }}
-                >
-                  {taskFeedback}
-                </Text>
-              )}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button
-              style={{ flex: 1 }}
-              appearance="outline"
-              icon={taskRunning ? <Spinner size="tiny" /> : <PlayRegular />}
-              disabled={taskRunning || Boolean(activeMaintenance)}
-              onClick={() => setConfirmCleanupOpen(true)}
-            >
-              {lang === 'zh' ? 'WinSxS 清理' : 'WinSxS Cleanup'}
-            </Button>
-            <Button style={{ flex: 1 }} appearance="outline" onClick={() => onNavigate('rescue')}>
-              {lang === 'zh' ? '系统急救箱' : 'Rescue Center'}
-            </Button>
-          </div>
-        </div>
-
-        {/* Card 6: Optimization & Snapshot Rollback */}
-        <div className={styles.card}>
-          <div>
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleWrap}>
-                <Settings24Regular style={{ color: tokens.colorBrandForeground1 }} />
-                <Text size={400} weight="semibold">
-                  {lang === 'zh' ? '系统优化与快照回滚' : 'Tweaks & Snapshots'}
-                </Text>
-              </div>
-              <Badge appearance="tint" color="informative">
-                {snapshotCount ?? '—'} {lang === 'zh' ? '份快照' : 'snapshots'}
-              </Badge>
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text size={600} weight="bold">
-                {totalOptItems}{' '}
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {lang === 'zh' ? '项系统优化开关' : 'optimization controls'}
-                </Text>
-              </Text>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {lang === 'zh'
-                  ? '包含 Win11 26H2/25H2 现代特性；每次修改前自动落盘注册表原始快照。'
-                  : 'Includes Win11 modern tweaks with automatic pre-edit registry snapshots.'}
-              </Text>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button style={{ flex: 1 }} appearance="outline" onClick={() => onNavigate('optimize')}>
-              {lang === 'zh' ? '系统优化' : 'Optimization'}
-            </Button>
-            <Button
-              style={{ flex: 1 }}
-              appearance="outline"
-              icon={<History24Regular />}
-              onClick={() => onNavigate('snapshots')}
-            >
-              {lang === 'zh' ? '快照回滚' : 'Snapshots'}
-            </Button>
-          </div>
-        </div>
-      </div>
+            </DialogContent>
+            <DialogActions><Button onClick={() => setShowDetails(false)}>{zh ? '关闭' : 'Close'}</Button></DialogActions>
+          </DialogBody>
+        </DialogSurface>
+      </Dialog>
 
       <Dialog open={confirmCleanupOpen} onOpenChange={(_, d) => setConfirmCleanupOpen(d.open)}>
         <DialogSurface>
@@ -656,7 +407,7 @@ export const DashboardView: React.FC<Props> = ({
                       borderRadius: tokens.borderRadiusMedium,
                       backgroundColor: tokens.colorNeutralBackground3,
                       fontFamily: 'Consolas, monospace',
-                      fontSize: 12,
+                      fontSize: tokens.fontSizeBase200,
                       whiteSpace: 'pre-wrap',
                     }}
                   >

@@ -1,3 +1,4 @@
+import { InventorySearch, useInventoryStyles } from './AppInventory';
 import { VirtualList } from './VirtualList';
 import { DeveloperComponentsPanel } from './DeveloperComponentsPanel';
 import { WindowsAppsPanel } from './WindowsAppsPanel';
@@ -14,7 +15,7 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
-  Input,
+  Select,
   MessageBar,
   MessageBarBody,
   Spinner,
@@ -25,14 +26,15 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import {
-  Apps24Regular,
+  Apps20Regular,
   ArrowClockwise20Regular,
-  Code24Regular,
-  Delete16Regular,
-  Desktop24Regular,
-  FolderOpen16Regular,
+  ChevronDown16Regular,
+  ChevronRight16Regular,
+  Code20Regular,
+  Desktop20Regular,
+  FolderOpen20Regular,
   LockClosed16Regular,
-  Search20Regular,
+  WindowApps20Regular,
 } from '@fluentui/react-icons';
 import {
   AppLeftoverItem,
@@ -51,6 +53,8 @@ import {
 
 interface Props {
   lang: Lang;
+  requestedPanel?: { mode: 'appx' | 'components' | 'windows_apps' } | null;
+  visible?: boolean;
 }
 
 const leftoverSkipLabels: Record<LeftoverSkipReason, { zh: string; en: string }> = {
@@ -62,60 +66,115 @@ const leftoverSkipLabels: Record<LeftoverSkipReason, { zh: string; en: string }>
 
 const useStyles = makeStyles({
   root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    gap: '12px',
-    overflow: 'hidden',
+    display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0, overflowY: 'auto',
+    borderRadius: tokens.borderRadiusLarge, backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: tokens.shadow2, fontVariantNumeric: 'tabular-nums',
   },
+  tabs: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px',
+    flexWrap: 'wrap', padding: '3px 14px 0', borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
+    '@media (max-width: 840px)': { paddingInline: '6px' },
+  },
+  tabCount: { marginLeft: '7px', fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 },
+  panel: { minHeight: '275px', flex: '1 1 0' },
   toolbar: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '10px',
-    padding: '10px 16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', padding: '12px 18px',
+    '@media (max-width: 840px)': { padding: '10px 12px' },
   },
-  listCard: {
-    flex: 1,
-    minHeight: 0,
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    padding: '10px',
-    overflowY: 'auto',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
+  list: {
+    display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: '180px',
+    marginInline: '16px', borderTop: '1px solid ' + tokens.colorNeutralStroke2,
+    '@media (max-width: 840px)': { marginInline: '8px' },
   },
+  filters: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px', padding: '0 16px 10px',
+    '@media (max-width: 840px)': { paddingInline: '8px' },
+  },
+  filter: {
+    minWidth: 0, fontSize: tokens.fontSizeBase200,
+    '&[aria-pressed="true"]': { backgroundColor: tokens.colorBrandBackground2, color: tokens.colorBrandForeground1 },
+  },
+  count: { marginLeft: 'auto', color: tokens.colorNeutralForeground2 },
   row: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '12px',
-    padding: '10px 14px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '6px 16px',
+    alignItems: 'center', padding: '6px 6px 6px 2px',
+    '@media (max-width: 820px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
   },
+  expand: {
+    display: 'grid', gridTemplateColumns: '16px 36px minmax(0, 1fr) minmax(84px, auto)',
+    textAlign: 'left', alignItems: 'center', gap: '10px', padding: '6px 4px',
+    border: 'none', backgroundColor: 'transparent', color: 'inherit', font: 'inherit',
+    cursor: 'pointer', minWidth: 0, borderRadius: tokens.borderRadiusMedium,
+    ':hover': { color: tokens.colorBrandForeground1 },
+    '@media (max-width: 900px)': { gridTemplateColumns: '16px minmax(0, 1fr) auto', gap: '6px' },
+  },
+  avatar: {
+    display: 'grid', placeItems: 'center', width: '36px', height: '36px',
+    fontSize: tokens.fontSizeBase400, fontWeight: tokens.fontWeightSemibold,
+    borderRadius: tokens.borderRadiusMedium,
+    '@media (max-width: 900px)': { display: 'none' },
+  },
+  stack: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 },
+  metadata: {
+    overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+    fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
+    color: tokens.colorNeutralForeground2,
+  },
+  amount: { textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '3px' },
+  actions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '4px' },
+  action: { minWidth: 0 },
+  protection: { display: 'flex', gap: '5px', alignItems: 'center', color: tokens.colorNeutralForeground2, paddingInline: '6px' },
+  dialog: { display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0, overflowWrap: 'anywhere' },
+  summary: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '12px 14px',
+    backgroundColor: tokens.colorNeutralBackground2, borderRadius: tokens.borderRadiusMedium },
   leftoverRow: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '10px',
-    padding: '8px 10px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground3,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 6px',
+    borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
+    '&[data-selected="true"]': { backgroundColor: tokens.colorBrandBackground2 },
   },
+  dialogActions: { flexWrap: 'wrap', gap: '8px' },
 });
 
-export const AppxView: React.FC<Props> = ({ lang }) => {
+const categories = {
+  all: { zh: '全部', en: 'All' },
+  bloatware: { zh: '预装应用', en: 'Preinstalled' },
+  user_app: { zh: '用户应用', en: 'User apps' },
+  framework: { zh: '共享框架', en: 'Frameworks' },
+  system_core: { zh: '系统核心', en: 'System core' },
+};
+
+const initialsPalette = [
+  [tokens.colorBrandBackground2, tokens.colorBrandForeground1],
+  [tokens.colorPaletteTealBackground2, tokens.colorPaletteTealForeground2],
+  [tokens.colorPaletteBlueBackground2, tokens.colorPaletteBlueForeground2],
+  [tokens.colorPalettePurpleBackground2, tokens.colorPalettePurpleForeground2],
+  [tokens.colorPaletteSteelBackground2, tokens.colorPaletteSteelForeground2],
+];
+
+function AppInitial({ name }: { name: string }) {
   const styles = useStyles();
-  const [mode, setMode] = useState<'win32' | 'appx' | 'components' | 'windows_apps'>('win32');
+  const initial = name.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() ?? '·';
+  const [backgroundColor, color] = initialsPalette[initial.charCodeAt(0) % initialsPalette.length];
+  return <span aria-hidden="true" className={styles.avatar} style={{ backgroundColor, color }}>{initial}</span>;
+}
+
+const desktopKey = (app: Win32AppInfo) => app.id;
+const storeKey = (pkg: AppxPackageInfo) => pkg.package_full_name;
+
+function validInstallDate(value: string): string {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(value);
+  // Registry dates can be malformed, and JS normalizes dates like February 30.
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : '';
+}
+
+export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true }) => {
+  const styles = useStyles();
+  const common = useInventoryStyles();
+  const zh = lang === 'zh';
+  const [desktopSort, setDesktopSort] = useState('size');
+  const [expanded, setExpanded] = useState<string>();
+  const [mode, setMode] = useState<'win32' | 'appx' | 'components' | 'windows_apps'>(requestedPanel?.mode ?? 'win32');
   const [componentFilter, setComponentFilter] = useState<ComponentTarget | null>(null);
   // Remounting also detaches a pending scan so a late result cannot restore stale component data.
   const [componentRevision, setComponentRevision] = useState(0);
@@ -141,6 +200,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
   const [leftoverResults, setLeftoverResults] = useState<Map<string, LeftoverRecycleResult>>(new Map());
   const leftoverScan = React.useRef<(() => Promise<{ leftovers: AppLeftoverItem[] }>) | null>(null);
   const [recyclingLeftovers, setRecyclingLeftovers] = useState(false);
+  const leftoverBusy = leftoverLoading || recyclingLeftovers;
 
   // Store / AppX state
   const [packages, setPackages] = useState<AppxPackageInfo[]>([]);
@@ -156,6 +216,25 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible || requestedPanel) {
+      pendingReview.current = null;
+      setConfirmPkg(null);
+      setConfirmWin32(null);
+      setLeftoverDialogOpen(false);
+    }
+  }, [requestedPanel, visible]);
+
+  useEffect(() => {
+    if (!requestedPanel) return;
+    setComponentFilter(null);
+    if (requestedPanel.mode === 'appx') {
+      setCat('all');
+      setAppxSearch('');
+    }
+    setMode(requestedPanel.mode);
+  }, [requestedPanel]);
 
   const win32Request = React.useRef(0);
   const loadWin32 = useCallback(async (target?: ComponentTarget) => {
@@ -181,6 +260,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     setWin32Search('');
     setComponentFilter(target);
     setMode('win32');
+    setExpanded(undefined);
     void loadWin32(target);
   };
 
@@ -265,14 +345,18 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
   const scopedApps = useMemo(() => matchDesktopApps(win32Apps, componentFilter), [win32Apps, componentFilter]);
   const filteredWin32 = useMemo(() => {
     const q = deferredWin32Search.trim().toLowerCase();
-    if (!q) return scopedApps;
-    return scopedApps.filter(
-      (a) =>
-        a.display_name.toLowerCase().includes(q) ||
-        a.publisher.toLowerCase().includes(q) ||
-        a.install_location.toLowerCase().includes(q)
-    );
-  }, [scopedApps, deferredWin32Search]);
+    const result = q ? scopedApps.filter((app) =>
+      [app.display_name, app.publisher, app.install_location, app.display_version].some((v) => v.toLowerCase().includes(q))
+    ) : scopedApps;
+    if (desktopSort === 'size') return result;
+    const collator = new Intl.Collator(lang, { numeric: true, sensitivity: 'base' });
+    const byName = (a: Win32AppInfo, b: Win32AppInfo) => collator.compare(a.display_name, b.display_name);
+    if (desktopSort !== 'date') return [...result].sort(byName);
+    return result
+      .map((app) => ({ app, date: validInstallDate(app.install_date) }))
+      .sort((a, b) => b.date.localeCompare(a.date) || byName(a.app, b.app))
+      .map(({ app }) => app);
+  }, [scopedApps, deferredWin32Search, desktopSort, lang]);
 
   const counts = useMemo(() => {
     const map: Record<AppxCategory, number> = {
@@ -292,12 +376,8 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     return packages.filter((p) => {
       if (cat !== 'all' && p.category !== cat) return false;
       if (!q) return true;
-      return (
-        p.display_name.zh.toLowerCase().includes(q) ||
-        p.display_name.en.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.description.zh.toLowerCase().includes(q)
-      );
+      return [p.display_name.zh, p.display_name.en, p.name, p.package_full_name, p.install_location,
+        p.description.zh, p.description.en].some((value) => value.toLowerCase().includes(q));
     });
   }, [packages, cat, deferredAppxSearch]);
 
@@ -305,6 +385,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     title: string,
     scan: () => Promise<{ leftovers: AppLeftoverItem[] }>,
   ) => {
+    if (leftoverBusy) return;
     leftoverScan.current = scan;
     setLeftoverTitle(title);
     setLeftoverDialogOpen(true);
@@ -412,33 +493,12 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     }
   };
 
-  const catBadge = (pkg: AppxPackageInfo) => {
-    if (pkg.category === 'bloatware') {
-      return (
-        <Badge size="small" appearance="tint" color="warning">
-          {lang === 'zh' ? '可精简预装' : 'Preinstalled'}
-        </Badge>
-      );
-    }
-    if (pkg.category === 'user_app') {
-      return (
-        <Badge size="small" appearance="tint" color="brand">
-          {lang === 'zh' ? '用户 / 商店应用' : 'User App'}
-        </Badge>
-      );
-    }
-    if (pkg.category === 'framework') {
-      return (
-        <Badge size="small" appearance="tint" color="subtle">
-          {lang === 'zh' ? '运行时框架' : 'Framework'}
-        </Badge>
-      );
-    }
+  const revealFolder = (path: string) => {
+    if (!path) return null;
+    const label = (zh ? '打开目录 ' : 'Open folder ') + path;
     return (
-      <Badge size="small" appearance="tint" color="success">
-        <LockClosed16Regular style={{ verticalAlign: 'middle', marginRight: 3 }} />
-        {lang === 'zh' ? '系统核心组件' : 'System Core'}
-      </Badge>
+      <Button appearance="subtle" icon={<FolderOpen20Regular />} aria-label={label} title={label}
+        onClick={() => { void api.revealInExplorer(path).catch((error) => setErrorMsg(String(error))); }} />
     );
   };
 
@@ -467,10 +527,16 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     failed: lang === 'zh' ? '卸载程序返回错误。' : 'The uninstaller returned an error.',
   };
   const uninstallBusy = pollUninstall || uninstall?.state === 'awaiting_verification';
+  const desktop = mode === 'win32';
+  const loading = desktop ? loadingWin32 : loadingAppx;
+  const total = desktop ? scopedApps.length : packages.length;
+  const visibleCount = desktop ? filteredWin32.length : filteredAppx.length;
+  const leftoverBytes = leftovers.reduce((sum, item) => selectedLeftovers.has(item.path)
+    && item.review?.status === 'ready' ? sum + item.size_bytes : sum, 0);
 
   return (
     <div className={styles.root}>
-      {errorMsg && (
+      {errorMsg && !confirmPkg && !confirmWin32 && (
         <MessageBar intent="error">
           <MessageBarBody>{errorMsg}</MessageBarBody>
         </MessageBar>
@@ -495,7 +561,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
               {uninstall.state === 'completed' && (
                 <Button
                   size="small"
-                  disabled={leftoverLoading || checkingUninstall || launchingUninstall}
+                  disabled={leftoverBusy || checkingUninstall || launchingUninstall}
                   onClick={() => void reviewLeftovers(
                     uninstall.display_name,
                     () => api.scanWin32UninstallLeftovers(uninstall.app_id),
@@ -524,81 +590,42 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         </MessageBar>
       )}
 
-      <div className={styles.toolbar}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          {mode === 'win32' ? (
-            <Desktop24Regular style={{ color: tokens.colorBrandForeground1 }} />
-          ) : mode === 'components' ? (
-            <Code24Regular style={{ color: tokens.colorBrandForeground1 }} />
-          ) : (
-            <Apps24Regular style={{ color: tokens.colorBrandForeground1 }} />
-          )}
-          <TabList
-            size="small"
-            selectedValue={mode}
-            style={{ flexWrap: 'wrap' }}
-            aria-label={lang === 'zh' ? '应用管理' : 'App management'}
-            onTabSelect={(_, { value }) => {
-              if (value === 'win32' || value === 'appx' || value === 'components' || value === 'windows_apps') {
-                if (value !== 'windows_apps') pendingReview.current = null;
-                if (value !== 'win32') setComponentFilter(null);
-                setMode(value);
-              }
-            }}
-          >
-            <Tab value="win32">
-              {lang === 'zh'
-                ? `桌面软件卸载 (Win32/MSI · ${win32Apps.length})`
-                : `Desktop Software (${win32Apps.length})`}
-            </Tab>
-            <Tab value="appx">
-              {lang === 'zh'
-                ? `商店与预装应用 (AppX · ${packages.length})`
-                : `Store / AppX (${packages.length})`}
-            </Tab>
-            <Tab value="components">
-              {lang === 'zh' ? '开发组件' : 'Developer components'}
-            </Tab>
-            <Tab value="windows_apps">WindowsApps</Tab>
-          </TabList>
-        </div>
-
-        {(mode === 'win32' || mode === 'appx') && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Input
-            size="small"
-            contentBefore={<Search20Regular />}
-            placeholder={
-              mode === 'win32'
-                ? lang === 'zh'
-                  ? '搜索桌面软件或发布商...'
-                  : 'Search software or publisher...'
-                : lang === 'zh'
-                ? '搜索 AppX 应用名称或包名...'
-                : 'Search packages...'
+      <div className={styles.tabs}>
+        <TabList selectedValue={mode} style={{ flexWrap: 'wrap' }}
+          aria-label={zh ? '应用管理' : 'App management'}
+          onTabSelect={(_, { value }) => {
+            if (value === 'win32' || value === 'appx' || value === 'components' || value === 'windows_apps') {
+              if (value !== 'windows_apps') pendingReview.current = null;
+              if (value !== 'win32') setComponentFilter(null);
+              setMode(value);
             }
-            value={mode === 'win32' ? win32Search : appxSearch}
-            onChange={(_, d) =>
-              mode === 'win32' ? setWin32Search(d.value) : setAppxSearch(d.value)
-            }
-            style={{ width: 240 }}
-          />
-          <Button
-            size="small"
-            icon={<ArrowClockwise20Regular />}
-            onClick={() => (mode === 'win32' ? void loadWin32(componentFilter ?? undefined) : void loadAppx())}
-          >
-            {lang === 'zh' ? '刷新' : 'Refresh'}
+          }}>
+          <Tab value="win32" icon={<Desktop20Regular />}>
+            {zh ? '桌面软件' : 'Desktop apps'}
+            {!loadingWin32 && <span className={styles.tabCount}>{win32Apps.length}</span>}
+          </Tab>
+          <Tab value="appx" icon={<Apps20Regular />}>
+            {zh ? '商店与预装应用' : 'Store apps'}
+            {!loadingAppx && <span className={styles.tabCount}>{packages.length}</span>}
+          </Tab>
+          <Tab value="components" icon={<Code20Regular />}>{zh ? '开发组件' : 'Developer components'}</Tab>
+          <Tab value="windows_apps" icon={<WindowApps20Regular />}>WindowsApps</Tab>
+        </TabList>
+        {(desktop || mode === 'appx') && (
+          <Button appearance="subtle" icon={<ArrowClockwise20Regular />} disabled={loading || removingAppx}
+            onClick={() => (desktop ? void loadWin32(componentFilter ?? undefined) : void loadAppx())}>
+            {zh ? '刷新' : 'Refresh'}
           </Button>
-        </div>}
+        )}
       </div>
 
-      <div hidden={mode !== 'components'} style={{ flex: 1, minHeight: 0 }}>
+      <div hidden={mode !== 'components'} className={styles.panel}>
         <DeveloperComponentsPanel key={componentRevision} lang={lang} onLocate={locateComponent}
           stale={componentRevision > 0}
           blocked={uninstallBusy || checkingUninstall || launchingUninstall || removingAppx} />
       </div>
 
-      <div hidden={mode !== 'windows_apps'} style={{ flex: 1, minHeight: 0 }}>
+      <div hidden={mode !== 'windows_apps'} className={styles.panel}>
         <WindowsAppsPanel key={windowsAppsRevision} lang={lang} packages={packages}
           onReview={(version) => void reviewWindowsApp(version)}
           stale={windowsAppsRevision > 0}
@@ -631,246 +658,202 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         </MessageBar>
       )}
 
-      {mode === 'appx' && (
-        <div className={styles.toolbar} style={{ padding: '6px 14px' }}>
-          <TabList
-            size="small"
-            selectedValue={cat}
-            onTabSelect={(_, d) => setCat(d.value as 'all' | AppxCategory)}
-          >
-            <Tab value="bloatware">
-              {lang === 'zh'
-                ? `可精简预装 (${counts.bloatware})`
-                : `Preinstalled (${counts.bloatware})`}
-            </Tab>
-            <Tab value="user_app">
-              {lang === 'zh'
-                ? `商店与用户应用 (${counts.user_app})`
-                : `User Apps (${counts.user_app})`}
-            </Tab>
-            <Tab value="framework">
-              {lang === 'zh' ? `运行库 (${counts.framework})` : `Frameworks (${counts.framework})`}
-            </Tab>
-            <Tab value="system_core">
-              {lang === 'zh'
-                ? `系统核心 (${counts.system_core})`
-                : `System Core (${counts.system_core})`}
-            </Tab>
-            <Tab value="all">
-              {lang === 'zh' ? `全部 (${packages.length})` : `All (${packages.length})`}
-            </Tab>
-          </TabList>
+      {(desktop || mode === 'appx') && <>
+        <div className={styles.toolbar}>
+          <InventorySearch lang={lang}
+            label={desktop ? (zh ? '搜索桌面软件' : 'Search desktop apps') : (zh ? '搜索商店与预装应用' : 'Search Store apps')}
+            placeholder={desktop ? (zh ? '名称、发布商、版本或路径' : 'Name, publisher, version or path')
+              : (zh ? '名称、包名、版本或路径' : 'Name, package, version or path')}
+            value={desktop ? win32Search : appxSearch} onChange={desktop ? setWin32Search : setAppxSearch} />
+          {desktop && (
+            <Select aria-label={zh ? '桌面软件排序' : 'Sort desktop apps'} value={desktopSort}
+              onChange={(_, data) => setDesktopSort(data.value)}>
+              <option value="size">{zh ? '估算大小从高到低' : 'Largest estimate first'}</option>
+              <option value="date">{zh ? '最近安装优先' : 'Recently installed'}</option>
+              <option value="name">{zh ? '按名称排序' : 'Name A–Z'}</option>
+            </Select>
+          )}
+          {!loading && <span role="status" className={styles.count}>
+            {visibleCount === total
+              ? (zh ? '共 ' + total + ' 项' : total + ' apps')
+              : (zh ? '显示 ' + visibleCount + ' / ' + total + ' 项' : visibleCount + ' of ' + total + ' apps')}
+          </span>}
         </div>
-      )}
-
-      {(mode === 'win32' || mode === 'appx') && <div className={styles.listCard}>
-        {mode === 'win32' ? (
-          loadingWin32 ? (
-            <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
-              <Spinner label={lang === 'zh' ? '正在枚举已安装的桌面软件...' : 'Loading desktop apps...'} />
-            </div>
-          ) : filteredWin32.length === 0 ? (
-            <Text style={{ padding: 20, color: tokens.colorNeutralForeground3 }}>
-              {lang === 'zh' ? '没有匹配的桌面软件。' : 'No matching desktop software found.'}
-            </Text>
-          ) : (
-            <VirtualList rows={filteredWin32} getKey={(app) => app.id} label={lang === 'zh' ? '桌面应用' : 'Desktop apps'} renderRow={(app) => (
-              <div key={app.id} className={styles.row}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <Text weight="semibold">{app.display_name}</Text>
-                    {app.display_version && (
-                      <Badge size="small" appearance="outline">
-                        v{app.display_version}
-                      </Badge>
-                    )}
-                    <Badge size="small" appearance="tint" color={app.is_msi ? 'brand' : 'subtle'}>
-                      {app.is_msi ? 'MSI' : app.scope === 'user' ? 'User' : app.scope === 'system_x86' ? 'x86' : 'x64'}
-                    </Badge>
-                    {app.estimated_size_bytes > 0 && (
-                      <Badge size="small" appearance="tint" color="informative">
-                        {formatBytes(app.estimated_size_bytes)}
-                      </Badge>
-                    )}
-                  </div>
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-                    {app.publisher || (lang === 'zh' ? '未知发布商' : 'Unknown Publisher')}
-                    {app.install_date ? ` · ${lang === 'zh' ? '安装于' : 'Installed'} ${app.install_date}` : ''}
-                  </Text>
-                  {app.install_location && (
-                    <Text
-                      size={100}
-                      truncate
-                      title={app.install_location}
-                      style={{ color: tokens.colorNeutralForeground3, fontFamily: 'Consolas, monospace' }}
-                    >
-                      {app.install_location}
-                    </Text>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                  {app.install_location && (
-                    <Button
-                      size="small"
-                      appearance="subtle"
-                      icon={<FolderOpen16Regular />}
-                      onClick={() => { void api.revealInExplorer(app.install_location).catch((error) => setErrorMsg(String(error))); }}
-                    >
-                      {lang === 'zh' ? '目录' : 'Folder'}
-                    </Button>
-                  )}
-                  <Button
-                    size="small"
-                    appearance="outline"
-                    disabled={leftoverLoading || uninstall?.app_id === app.id}
-                    onClick={() => void reviewLeftovers(
-                      app.display_name,
-                      () => api.scanAppLeftovers(app.display_name, app.publisher, app.install_location),
-                    )}
-                  >
-                    {lang === 'zh' ? '扫描残留' : 'Leftovers'}
-                  </Button>
-                  <Button
-                    size="small"
-                    appearance="primary"
-                    icon={<Delete16Regular />}
-                    disabled={uninstallBusy || checkingUninstall || launchingUninstall}
-                    onClick={() => setConfirmWin32(app)}
-                  >
-                    {lang === 'zh' ? '卸载' : 'Uninstall'}
-                  </Button>
-                </div>
-              </div>
-            )} />
-          )
-        ) : loadingAppx ? (
-          <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
-            <Spinner label={lang === 'zh' ? '正在读取已安装的现代应用...' : 'Loading packages...'} />
+        {!desktop && (
+          <div role="group" aria-label={zh ? '按应用类别筛选' : 'Filter by category'} className={styles.filters}>
+            {(Object.keys(categories) as (keyof typeof categories)[]).map((id) => (
+              <Button key={id} appearance="subtle" className={styles.filter}
+                aria-pressed={cat === id} onClick={() => setCat(id)}>
+                {categories[id][lang]} {id === 'all' ? packages.length : counts[id]}
+              </Button>
+            ))}
           </div>
-        ) : filteredAppx.length === 0 ? (
-          <Text style={{ padding: 20, color: tokens.colorNeutralForeground3 }}>
-            {lang === 'zh' ? '当前分类下没有匹配的应用。' : 'No matching packages found.'}
-          </Text>
-        ) : (
-          <VirtualList rows={filteredAppx} getKey={(pkg) => pkg.package_full_name} label={lang === 'zh' ? '现代应用' : 'AppX packages'} renderRow={(pkg) => (
-            <div key={pkg.package_full_name} className={styles.row}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <Text weight="semibold">{pickText(pkg.display_name, lang)}</Text>
-                  {catBadge(pkg)}
-                  <Badge size="small" appearance="outline">
-                    {pkg.version} ({pkg.arch})
-                  </Badge>
-                </div>
-                <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
-                  {pickText(pkg.description, lang)}
-                </Text>
-                <Text
-                  size={100}
-                  truncate
-                  title={pkg.package_full_name}
-                  style={{ color: tokens.colorNeutralForeground3, fontFamily: 'Consolas, monospace' }}
-                >
-                  {pkg.package_full_name}
-                </Text>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                {pkg.install_location && (
-                  <Button
-                    size="small"
-                    appearance="subtle"
-                    icon={<FolderOpen16Regular />}
-                    onClick={() => { void api.revealInExplorer(pkg.install_location).catch((error) => setErrorMsg(String(error))); }}
-                  >
-                    {lang === 'zh' ? '目录' : 'Folder'}
-                  </Button>
-                )}
-                <Button
-                  size="small"
-                  appearance={pkg.protected ? 'outline' : 'primary'}
-                  icon={pkg.protected ? <LockClosed16Regular /> : <Delete16Regular />}
-                  disabled={pkg.protected}
-                  onClick={() => setConfirmPkg(pkg)}
-                >
-                  {pkg.protected
-                    ? lang === 'zh'
-                      ? '受保护'
-                      : 'Protected'
-                    : lang === 'zh'
-                    ? '卸载'
-                    : 'Uninstall'}
-                </Button>
-              </div>
-            </div>
-          )} />
         )}
-      </div>}
+        <div className={styles.list}>
+          {loading ? (
+            <div className={common.empty}>
+              <Spinner label={desktop ? (zh ? '正在读取桌面软件…' : 'Loading desktop apps…')
+                : (zh ? '正在读取商店与预装应用…' : 'Loading Store apps…')} />
+            </div>
+          ) : !visibleCount ? (
+            <div className={common.empty}>
+              <Text>{desktop ? (zh ? '没有匹配的桌面软件。' : 'No matching desktop apps.')
+                : (zh ? '当前分类下没有匹配的应用。' : 'No matches in this category.')}</Text>
+              {(desktop ? win32Search : appxSearch || cat !== 'all') && (
+                <Button onClick={() => {
+                  if (desktop) setWin32Search('');
+                  else { setAppxSearch(''); setCat('all'); }
+                }}>{zh ? '清除搜索与筛选' : 'Reset search and filters'}</Button>
+              )}
+            </div>
+          ) : desktop ? (
+            <VirtualList key={'desktop-' + desktopSort + deferredWin32Search}
+              rows={filteredWin32} getKey={desktopKey} estimate={68} gap={0}
+              label={zh ? '桌面软件' : 'Desktop apps'} renderRow={(app) => {
+                const open = expanded === app.id;
+                const installed = validInstallDate(app.install_date);
+                const metadata = [app.publisher || (zh ? '未知发布商' : 'Unknown publisher'),
+                  app.display_version, installed && (zh ? '安装于 ' : 'Installed ') + installed]
+                  .filter(Boolean).join(' · ');
+                const scope = app.scope === 'user' ? (zh ? '当前用户' : 'User') : app.scope === 'system_x86' ? 'x86' : 'x64';
+                return (
+                  <div className={common.row}>
+                    <div className={styles.row}>
+                      <button className={styles.expand} type="button" aria-expanded={open}
+                        onClick={() => setExpanded(open ? undefined : app.id)}>
+                        {open ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
+                        <AppInitial name={app.display_name} />
+                        <span className={styles.stack}>
+                          <Text truncate wrap={false} weight="semibold" title={app.display_name}>{app.display_name}</Text>
+                          <span className={styles.metadata} title={metadata}>{metadata}</span>
+                        </span>
+                        <span className={styles.amount}>
+                          <Text weight="semibold" title={zh ? '注册表估算大小' : 'Estimated size from registry'}>
+                            {app.estimated_size_bytes > 0 ? formatBytes(app.estimated_size_bytes) : '—'}
+                          </Text>
+                          <span className={common.muted}>{app.is_msi && 'MSI · '}{scope}</span>
+                        </span>
+                      </button>
+                      <div className={styles.actions}>
+                        {revealFolder(app.install_location)}
+                        <Button appearance="subtle" className={styles.action}
+                          disabled={leftoverBusy || uninstall?.app_id === app.id}
+                          onClick={() => void reviewLeftovers(
+                            app.display_name,
+                            () => api.scanAppLeftovers(app.display_name, app.publisher, app.install_location),
+                          )}>
+                          {zh ? '扫描残留' : 'Scan leftovers'}
+                        </Button>
+                        <Button className={styles.action}
+                          disabled={uninstallBusy || checkingUninstall || launchingUninstall || removingAppx}
+                          onClick={() => { setErrorMsg(null); setConfirmWin32(app); }}>
+                          {zh ? '卸载' : 'Uninstall'}
+                        </Button>
+                      </div>
+                    </div>
+                    {open && <div className={common.details}>
+                      <Text weight="semibold">{app.display_name}</Text>
+                      <Text>{metadata}</Text>
+                      <span className={common.path}>{app.install_location || (zh ? '未登记安装路径' : 'No registered install path')}</span>
+                    </div>}
+                  </div>
+                );
+              }} />
+          ) : (
+            <VirtualList key={'store-' + cat + deferredAppxSearch}
+              rows={filteredAppx} getKey={storeKey} estimate={68} gap={0}
+              label={zh ? '商店与预装应用' : 'Store and preinstalled apps'} renderRow={(pkg) => {
+                const title = pickText(pkg.display_name, lang);
+                const open = expanded === pkg.package_full_name;
+                const description = pickText(pkg.description, lang);
+                return (
+                  <div className={common.row}>
+                    <div className={styles.row}>
+                      <button className={styles.expand} type="button" aria-expanded={open}
+                        onClick={() => setExpanded(open ? undefined : pkg.package_full_name)}>
+                        {open ? <ChevronDown16Regular /> : <ChevronRight16Regular />}
+                        <AppInitial name={title} />
+                        <span className={styles.stack}>
+                          <Text truncate wrap={false} weight="semibold" title={title}>{title}</Text>
+                          <span className={styles.metadata} title={pkg.package_full_name}>
+                            {cat === 'all' && categories[pkg.category][lang] + ' · '}{description || pkg.name}
+                          </span>
+                        </span>
+                        <span className={styles.amount}>
+                          <Text>{pkg.version}</Text>
+                          <span className={common.muted}>{pkg.arch}</span>
+                        </span>
+                      </button>
+                      <div className={styles.actions}>
+                        {revealFolder(pkg.install_location)}
+                        {pkg.protected ? (
+                          <span className={styles.protection}><LockClosed16Regular />{zh ? '受保护' : 'Protected'}</span>
+                        ) : (
+                          <Button className={styles.action} disabled={removingAppx || uninstallBusy || checkingUninstall || launchingUninstall}
+                            onClick={() => { setErrorMsg(null); setConfirmPkg(pkg); }}>
+                            {zh ? '卸载' : 'Uninstall'}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {open && <div className={common.details}>
+                      <Text weight="semibold">{title} · {categories[pkg.category][lang]}</Text>
+                      {description && <Text>{description}</Text>}
+                      <span className={common.path}>{pkg.package_full_name}</span>
+                      {pkg.install_location && <span className={common.path}>{pkg.install_location}</span>}
+                    </div>}
+                  </div>
+                );
+              }} />
+          )}
+        </div>
+      </>}
 
       {/* Win32 Uninstall confirmation dialog */}
       <Dialog
-        open={Boolean(confirmWin32)}
+        open={visible && Boolean(confirmWin32)}
         onOpenChange={(_, d) => {
           if (!d.open && !launchingUninstall) setConfirmWin32(null);
         }}
       >
         <DialogSurface>
           <DialogBody>
-            <DialogTitle>
-              {lang === 'zh' ? '卸载桌面软件' : 'Uninstall Desktop Software'}
-            </DialogTitle>
+            <DialogTitle>{zh ? '核对桌面软件卸载' : 'Review desktop app removal'}</DialogTitle>
             <DialogContent>
-              {confirmWin32 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <Text>
-                    {lang === 'zh'
-                      ? `将运行「${confirmWin32.display_name}」登记的卸载程序。确认卸载完成后，可以扫描残留目录。`
-                      : `Run the registered uninstaller for "${confirmWin32.display_name}". You can scan for leftovers once removal is verified.`}
-                  </Text>
-                  <Text
-                    size={100}
-                    style={{
-                      fontFamily: 'Consolas, monospace',
-                      color: tokens.colorNeutralForeground3,
-                      wordBreak: 'break-all',
-                    }}
-                  >
-                    {confirmWin32.uninstall_string || confirmWin32.quiet_uninstall_string}
-                  </Text>
+              {confirmWin32 && <div className={styles.dialog}>
+                <div className={styles.summary}>
+                  <Text weight="semibold" size={400}>{confirmWin32.display_name}</Text>
+                  <Text>{[confirmWin32.publisher, confirmWin32.display_version].filter(Boolean).join(' · ')}</Text>
+                  {confirmWin32.install_location && <span className={common.path}>{confirmWin32.install_location}</span>}
                 </div>
-              )}
+                <Text>{zh ? '将启动软件登记的卸载程序。确认卸载完成后，可以扫描残留目录。'
+                  : 'The registered uninstaller will open. You can check for leftovers after removal is verified.'}</Text>
+                {confirmWin32.uninstall_string && <div className={styles.stack}>
+                  <Text weight="semibold">{zh ? '标准卸载命令' : 'Standard uninstall command'}</Text>
+                  <span className={common.path}>{confirmWin32.uninstall_string}</span>
+                </div>}
+                {confirmWin32.quiet_uninstall_string && <div className={styles.stack}>
+                  <Text weight="semibold">{zh ? '静默卸载可能跳过确认窗口' : 'Quiet uninstall may skip confirmation prompts'}</Text>
+                  <span className={common.path}>{confirmWin32.quiet_uninstall_string}</span>
+                </div>}
+                {errorMsg && <MessageBar intent="error"><MessageBarBody>{errorMsg}</MessageBarBody></MessageBar>}
+              </div>}
             </DialogContent>
-            <DialogActions>
-              <Button
-                appearance="secondary"
-                disabled={launchingUninstall}
-                onClick={() => setConfirmWin32(null)}
-              >
-                {lang === 'zh' ? '取消' : 'Cancel'}
+            <DialogActions className={styles.dialogActions}>
+              <Button disabled={launchingUninstall} onClick={() => setConfirmWin32(null)}>
+                {zh ? '取消' : 'Cancel'}
               </Button>
               {confirmWin32?.quiet_uninstall_string && (
-                <Button
-                  appearance="outline"
-                  disabled={launchingUninstall}
-                  onClick={() => void handleLaunchWin32Uninstall(true)}
-                >
-                  {lang === 'zh' ? '静默卸载' : 'Quiet Uninstall'}
+                <Button disabled={launchingUninstall} onClick={() => void handleLaunchWin32Uninstall(true)}>
+                  {zh ? '静默卸载' : 'Quiet uninstall'}
                 </Button>
               )}
-              <Button
-                appearance="primary"
-                disabled={launchingUninstall}
-                onClick={() => void handleLaunchWin32Uninstall(false)}
-              >
-                {launchingUninstall
-                  ? lang === 'zh'
-                    ? '启动中...'
-                    : 'Launching...'
-                  : lang === 'zh'
-                  ? '启动标准卸载'
-                  : 'Run Uninstaller'}
-              </Button>
+              {confirmWin32?.uninstall_string && (
+                <Button appearance="primary" disabled={launchingUninstall}
+                  onClick={() => void handleLaunchWin32Uninstall(false)}>
+                  {launchingUninstall ? (zh ? '启动中…' : 'Launching…') : (zh ? '启动标准卸载' : 'Run uninstaller')}
+                </Button>
+              )}
             </DialogActions>
           </DialogBody>
         </DialogSurface>
@@ -878,119 +861,109 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
 
       {/* Leftover cleanup review dialog */}
       <Dialog
-        open={leftoverDialogOpen}
+        open={visible && leftoverDialogOpen}
         onOpenChange={(_, d) => {
           if (!d.open && !recyclingLeftovers) setLeftoverDialogOpen(false);
         }}
       >
         <DialogSurface style={{ maxWidth: 680 }}>
           <DialogBody>
-            <DialogTitle>
-              {lang === 'zh'
-                ? `残留扫描 · ${leftoverTitle}`
-                : `Leftover Scan: ${leftoverTitle}`}
-            </DialogTitle>
+            <DialogTitle>{zh ? '核对残留目录' : 'Review leftover folders'}</DialogTitle>
             <DialogContent>
-              {leftoverError && (
-                <MessageBar intent="error"><MessageBarBody>{leftoverError}</MessageBarBody></MessageBar>
-              )}
-              {leftoverResults.size > 0 && (
-                <ul style={{ maxHeight: 168, overflowY: 'auto', overflowWrap: 'anywhere', paddingInlineStart: 20 }}>
-                  {[...leftoverResults.values()].map((item) => (
-                    <li key={item.path}>
-                      <Text size={200} weight="semibold">
-                        {item.status === 'recycled'
-                          ? (lang === 'zh' ? '已移入回收站' : 'Recycled')
-                          : item.status === 'skipped' ? (lang === 'zh' ? '已跳过' : 'Skipped') : (lang === 'zh' ? '失败' : 'Failed')}
-                      </Text>
-                      <Text size={200}> · {item.path}</Text>
-                      <div>
-                        <Text size={200}>
-                          {item.status === 'recycled' ? formatBytes(item.size_bytes)
-                            : item.status === 'skipped' ? leftoverSkipLabels[item.reason][lang] : item.error}
-                        </Text>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {leftoverLoading ? (
-                <div style={{ padding: 24, display: 'flex', justifyContent: 'center' }}>
-                  <Spinner label={lang === 'zh' ? '正在扫描 AppData / ProgramData / 安装目录...' : 'Scanning leftovers...'} />
+              <div className={styles.dialog}>
+                <div className={styles.summary}>
+                  <Text size={400} weight="semibold">{leftoverTitle}</Text>
+                  {!leftoverLoading && leftovers.length > 0 && <>
+                    <Text>{zh ? '请逐项核对路径和匹配依据。部分目录中可能仍有个人数据。'
+                      : 'Check each path and why it matched. Some folders may contain personal data.'}</Text>
+                    <Text role="status" weight="semibold">
+                      {zh ? '已选 ' + selectedLeftovers.size + ' 个目录' : selectedLeftovers.size + ' folders selected'}
+                      {' · '}{formatBytes(leftoverBytes)}
+                    </Text>
+                  </>}
                 </div>
-              ) : leftovers.length === 0 ? (
-                !leftoverError && leftoverResults.size === 0 && <Text style={{ color: tokens.colorNeutralForeground3 }}>
-                  {lang === 'zh'
-                    ? '未检测到明显关联残留目录。'
-                    : 'No candidate leftover folders detected.'}
-                </Text>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                {leftoverError && (
+                  <MessageBar intent="error"><MessageBarBody>{leftoverError}</MessageBarBody></MessageBar>
+                )}
+                {leftoverResults.size > 0 && (
+                  <ul style={{ maxHeight: 168, overflowY: 'auto', overflowWrap: 'anywhere', paddingInlineStart: 20 }}>
+                    {[...leftoverResults.values()].map((item) => (
+                      <li key={item.path}>
+                        <Text size={200} weight="semibold">
+                          {item.status === 'recycled'
+                            ? (lang === 'zh' ? '已移入回收站' : 'Recycled')
+                            : item.status === 'skipped' ? (lang === 'zh' ? '已跳过' : 'Skipped') : (lang === 'zh' ? '失败' : 'Failed')}
+                        </Text>
+                        <Text size={200}> · {item.path}</Text>
+                        <div>
+                          <Text size={200}>
+                            {item.status === 'recycled' ? formatBytes(item.size_bytes)
+                              : item.status === 'skipped' ? leftoverSkipLabels[item.reason][lang] : item.error}
+                          </Text>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {leftoverLoading ? (
+                  <div style={{ padding: 24, display: 'flex', justifyContent: 'center' }}>
+                    <Spinner label={lang === 'zh' ? '正在扫描 AppData / ProgramData / 安装目录...' : 'Scanning leftovers...'} />
+                  </div>
+                ) : leftovers.length === 0 ? (
+                  !leftoverError && leftoverResults.size === 0 && <Text style={{ color: tokens.colorNeutralForeground3 }}>
                     {lang === 'zh'
-                      ? '根据匹配依据核对目录，再勾选需要移入回收站的项目。'
-                      : 'Review why each directory matched, then select what to move to the Recycle Bin.'}
+                      ? '未检测到明显关联残留目录。'
+                      : 'No candidate leftover folders detected.'}
                   </Text>
-                  {leftovers.map((item) => {
-                    const checked = selectedLeftovers.has(item.path);
-                    const blocked = item.review?.status !== 'ready';
-                    const reason = item.review?.status === 'blocked' ? item.review.reason : 'unverifiable';
-                    return (
-                      <div key={item.path} className={styles.leftoverRow}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-                          <Checkbox
-                            checked={checked}
-                            disabled={blocked || recyclingLeftovers}
-                            aria-label={item.path}
-                            onChange={() =>
-                              setSelectedLeftovers((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(item.path)) next.delete(item.path);
-                                else next.add(item.path);
-                                return next;
-                              })
-                            }
-                          />
-                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <Badge size="small" appearance="tint" color={item.kind === 'install_dir' ? 'warning' : 'brand'}>
+                ) : (
+                  <div>
+                    {leftovers.map((item) => {
+                      const checked = selectedLeftovers.has(item.path);
+                      const blocked = item.review?.status !== 'ready';
+                      const reason = item.review?.status === 'blocked' ? item.review.reason : 'unverifiable';
+                      return (
+                        <div key={item.path} className={styles.leftoverRow} data-selected={checked}>
+                            <Checkbox
+                              checked={checked}
+                              disabled={blocked || recyclingLeftovers}
+                              aria-label={item.path}
+                              onChange={() =>
+                                setSelectedLeftovers((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.path)) next.delete(item.path);
+                                  else next.add(item.path);
+                                  return next;
+                                })
+                              }
+                            />
+                          <div className={styles.stack} style={{ flex: 1 }}>
+                            <div className={common.line}>
+                              <Badge appearance="tint" color={item.kind === 'install_dir' ? 'warning' : 'brand'}>
                                 {kindLabel(item.kind)}
                               </Badge>
-                              {!blocked && <Text size={200} weight="semibold">
-                                {formatBytes(item.size_bytes)} · {item.file_count}{' '}
-                                {lang === 'zh' ? '个文件' : 'files'}
+                              {!blocked && <Text weight="semibold">
+                                {formatBytes(item.size_bytes)} · {item.file_count} {zh ? '个文件' : 'files'}
                               </Text>}
+                              <span className={common.muted}>{matchLabel[item.match_basis]}</span>
                             </div>
-                            <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
-                              {matchLabel[item.match_basis]}
-                            </Text>
-                            <Text
-                              size={100}
-                              truncate
-                              title={item.path}
-                              style={{ fontFamily: 'Consolas, monospace', color: tokens.colorNeutralForeground3 }}
-                            >
-                              {item.path}
-                            </Text>
-                            {blocked && <Text size={200}>{leftoverSkipLabels[reason][lang]}</Text>}
+                            <span className={common.path}>{item.path}</span>
+                            {blocked && <Text>{leftoverSkipLabels[reason][lang]}</Text>}
                           </div>
+                          <Button appearance="subtle" icon={<FolderOpen20Regular />}
+                            aria-label={(zh ? '打开目录 ' : 'Open folder ') + item.path}
+                            onClick={() => { void api.revealInExplorer(item.path).catch((error) => setLeftoverError(String(error))); }}
+                          />
                         </div>
-                        <Button
-                          size="small"
-                          appearance="subtle"
-                          icon={<FolderOpen16Regular />}
-                          onClick={() => { void api.revealInExplorer(item.path).catch((error) => setLeftoverError(String(error))); }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </DialogContent>
-            <DialogActions>
+            <DialogActions className={styles.dialogActions}>
               <Button
                 appearance="secondary"
-                disabled={leftoverLoading || recyclingLeftovers}
+                disabled={leftoverBusy}
                 onClick={() => {
                   if (leftoverScan.current) void reviewLeftovers(leftoverTitle, leftoverScan.current);
                 }}
@@ -1002,7 +975,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
                 disabled={recyclingLeftovers}
                 onClick={() => setLeftoverDialogOpen(false)}
               >
-                {lang === 'zh' ? '暂不清理 / 关闭' : 'Close'}
+                {lang === 'zh' ? '关闭' : 'Close'}
               </Button>
               {leftovers.length > 0 && (
                 <Button
@@ -1026,40 +999,29 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
 
       {/* AppX uninstall confirmation dialog */}
       <Dialog
-        open={Boolean(confirmPkg)}
+        open={visible && Boolean(confirmPkg)}
         onOpenChange={(_, d) => {
           if (!d.open && !removingAppx) setConfirmPkg(null);
         }}
       >
         <DialogSurface>
           <DialogBody>
-            <DialogTitle>
-              {lang === 'zh' ? '确认卸载现代应用？' : 'Confirm Uninstall App'}
-            </DialogTitle>
+            <DialogTitle>{zh ? '核对商店应用卸载' : 'Review Store app removal'}</DialogTitle>
             <DialogContent>
-              {confirmPkg && (
-                <>
-                  <Text block>
-                    {lang === 'zh'
-                      ? `确定为当前用户卸载「${pickText(confirmPkg.display_name, lang)}」${confirmPkg.version}（${confirmPkg.arch}）吗？应用的本地数据可能一并移除。`
-                      : `Uninstall "${pickText(confirmPkg.display_name, lang)}" ${confirmPkg.version} (${confirmPkg.arch}) for this user? Local app data may also be removed.`}
-                  </Text>
-                  <Text
-                    block
-                    size={200}
-                    style={{
-                      marginTop: 8,
-                      fontFamily: 'Consolas, monospace',
-                      color: tokens.colorNeutralForeground3,
-                      wordBreak: 'break-all',
-                    }}
-                  >
-                    {confirmPkg.package_full_name}
-                  </Text>
-                </>
-              )}
+              {confirmPkg && <div className={styles.dialog}>
+                <div className={styles.summary}>
+                  <Text size={400} weight="semibold">{pickText(confirmPkg.display_name, lang)}</Text>
+                  <Text>{confirmPkg.version} · {confirmPkg.arch}</Text>
+                  <span className={common.path}>{confirmPkg.package_full_name}</span>
+                </div>
+                <MessageBar intent="warning">
+                  <MessageBarBody>{zh ? '仅为当前用户卸载此版本，应用本地数据可能一并移除。'
+                    : 'This removes the selected version for your account. Local app data may also be removed.'}</MessageBarBody>
+                </MessageBar>
+                {errorMsg && <MessageBar intent="error"><MessageBarBody>{errorMsg}</MessageBarBody></MessageBar>}
+              </div>}
             </DialogContent>
-            <DialogActions>
+            <DialogActions className={styles.dialogActions}>
               <Button appearance="secondary" disabled={removingAppx} onClick={() => setConfirmPkg(null)}>
                 {lang === 'zh' ? '取消' : 'Cancel'}
               </Button>

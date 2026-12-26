@@ -1,4 +1,4 @@
-import { Button, Spinner, Text } from '@fluentui/react-components';
+import { Button, ProgressBar, Spinner, Text, tokens } from '@fluentui/react-components';
 import { formatBytes, Lang } from './api';
 import { useSyncExternalStore } from 'react';
 import type { ActiveScan, ScanStatusStore } from './useScanJob';
@@ -46,10 +46,21 @@ export function ScanStatusBar({ store, cancelled, cancel, lang }: Props) {
   if (!active) {
     return cancelled ? <Text role="status" size={200}>{lang === 'zh' ? '操作已取消。' : 'Operation cancelled.'}</Text> : null;
   }
+  const { progress } = active;
+  const label = describeProgress(active, lang);
+  const total = progress?.total_files;
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <Spinner size="tiny" />
-      <Text role="status" size={200}>{describeProgress(active, lang)}</Text>
+    <div style={{
+      display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10,
+      padding: '8px 12px', background: tokens.colorBrandBackground2,
+      borderRadius: tokens.borderRadiusMedium, color: tokens.colorNeutralForeground1,
+    }}>
+      <Spinner size="extra-small" />
+      <div style={{ flex: '1 1 180px', display: 'grid', gap: 6 }}>
+        <Text role="status">{label}</Text>
+        {progress && total != null && total > 0 && !active.cancelling &&
+          <ProgressBar aria-label={label} max={total} value={Math.min(progress.processed_files, total)} />}
+      </div>
       <Button size="small" disabled={active.cancelling || active.progress?.can_cancel === false} onClick={cancel}>
         {isRecycleJob(active) ? (lang === 'zh' ? '取消核对' : 'Cancel verification') : (lang === 'zh' ? '取消扫描' : 'Cancel scan')}
       </Button>

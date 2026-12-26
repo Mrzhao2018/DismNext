@@ -1,18 +1,17 @@
 import { DuplicateResults } from './DuplicateResults';
+import { DiskScanControls, scanPath } from './DiskScanControls';
 import { DiskHistoryDialog } from './DiskHistoryDialog';
 import { recyclePathKey, removeNodeFromTree, sameOrBelow } from '../diskAnalysis';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
-  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
   DialogContent,
   DialogSurface,
   DialogTitle,
-  Input,
   MessageBar,
   MessageBarBody,
   Spinner,
@@ -29,11 +28,11 @@ import {
   ChevronRight16Regular,
   Copy16Regular,
   Delete16Regular,
+  Dismiss16Regular,
   Document16Regular,
+  DocumentCopy20Regular,
   Folder16Regular,
   FolderOpen16Regular,
-  History16Regular,
-  Search20Regular,
   ZoomIn16Regular,
   ZoomOut16Regular,
 } from '@fluentui/react-icons';
@@ -76,177 +75,111 @@ interface FlatTreeRow {
 
 const useStyles = makeStyles({
   root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    gap: '8px',
-    overflow: 'hidden',
+    display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0,
+    gap: '12px', overflowY: 'auto', boxSizing: 'border-box', padding: '2px 4px 4px 2px',
+    fontVariantNumeric: 'tabular-nums',
   },
-  toolbar: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    padding: '8px 12px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
+  line: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', minWidth: 0 },
+  stats: {
+    display: 'flex', alignItems: 'center', gap: '6px 20px', flexWrap: 'wrap',
+    padding: '0 8px', color: tokens.colorNeutralForeground2, flexShrink: 0,
+    '& strong': { color: tokens.colorNeutralForeground1, fontWeight: 600, marginLeft: '6px' },
   },
-  presetRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '6px',
-  },
-  inputRow: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '10px',
-    flexWrap: 'wrap',
+  tabs: {
+    display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flexShrink: 0,
+    justifyContent: 'space-between', padding: '0 6px',
   },
   workspaceSplit: {
-    flex: 1,
-    minHeight: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '0px',
-    overflow: 'hidden',
+    flex: '1 0 350px', minHeight: 0, display: 'flex', flexDirection: 'column',
+    '@media (max-width: 1140px)': { flexBasis: '740px', gap: '12px' },
   },
   topSplit: {
-    display: 'grid',
-    gridTemplateColumns: '1.45fr 1fr',
-    gap: '8px',
-    minHeight: '160px',
-    overflow: 'hidden',
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr)', gap: '12px',
+    minHeight: '180px',
+    '@media (max-width: 1140px)': {
+      gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: '1.25fr 1fr', minHeight: '500px',
+    },
   },
-  compactResults: {
-    '@media (max-height: 740px)': { flex: '1 1 0' },
-  },
-  compactTreemap: {
-    '@media (max-height: 740px)': { display: 'none' },
+  fullWorkspace: { flexBasis: '290px', '@media (max-width: 1140px)': { flexBasis: '320px' } },
+  fullPane: {
+    display: 'flex', flex: 1, minHeight: 0, flexDirection: 'column',
   },
   paneCard: {
-    display: 'flex',
-    flexDirection: 'column',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    overflow: 'hidden',
-    minHeight: 0,
+    display: 'flex', flexDirection: 'column', borderRadius: tokens.borderRadiusLarge,
+    backgroundColor: tokens.colorNeutralBackground1, boxShadow: tokens.shadow2,
+    overflow: 'hidden', minHeight: 0, minWidth: 0,
   },
   tableHeader: {
-    display: 'grid',
-    alignItems: 'center',
-    padding: '6px 10px',
-    fontSize: '12px',
-    fontWeight: 600,
-    color: tokens.colorNeutralForeground2,
-    backgroundColor: tokens.colorNeutralBackground3,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    userSelect: 'none',
+    display: 'grid', alignItems: 'center', padding: '9px 12px', fontSize: tokens.fontSizeBase200,
+    fontWeight: 600, color: tokens.colorNeutralForeground2,
+    backgroundColor: tokens.colorNeutralBackground2, flexShrink: 0, userSelect: 'none',
   },
   treeGridCols: {
-    gridTemplateColumns: 'minmax(180px, 1fr) 92px 54px 76px 56px',
-    gap: '6px',
+    gridTemplateColumns: 'minmax(0, 1fr) minmax(54px, 14%) 52px 84px 60px', gap: '8px',
+    '@media (max-width: 720px)': {
+      gridTemplateColumns: 'minmax(0, 1fr) 54px 84px',
+      '& > :nth-child(2), & > :nth-child(5)': { display: 'none' },
+    },
   },
   extGridCols: {
-    gridTemplateColumns: '74px 26px minmax(90px, 1fr) 74px 50px 54px',
-    gap: '6px',
+    gridTemplateColumns: 'minmax(66px, .8fr) 14px minmax(0, 1fr) 80px 50px 56px', gap: '7px',
+    '@media (max-width: 680px)': {
+      gridTemplateColumns: 'minmax(0, 1fr) 14px 82px 54px 50px',
+      '& > :nth-child(3)': { display: 'none' },
+    },
+    '@media (max-width: 450px)': {
+      gridTemplateColumns: 'minmax(0, 1fr) 14px 76px 52px',
+      '& > :nth-child(6)': { display: 'none' },
+    },
   },
   largeFileCols: {
-    gridTemplateColumns: 'minmax(180px, 1fr) 68px 78px 72px',
-    gap: '6px',
+    gridTemplateColumns: 'minmax(0, 1fr) 56px 100px 66px', gap: '8px',
+    '@media (max-width: 690px)': {
+      gridTemplateColumns: 'minmax(0, 1fr) 90px 60px', '& > :nth-child(2)': { display: 'none' },
+    },
   },
-  scrollBody: {
-    flex: 1,
-    overflowY: 'auto',
-    minHeight: 0,
-  },
+  scrollBody: { flex: 1, overflowY: 'auto', minHeight: 0 },
   gridRow: {
-    display: 'grid',
-    alignItems: 'center',
-    padding: '4px 10px',
-    fontSize: '12px',
-    borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
-    cursor: 'pointer',
-    ':hover': {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
-    },
+    display: 'grid', alignItems: 'center', padding: '6px 12px', fontSize: tokens.fontSizeBase200,
+    cursor: 'pointer', minHeight: '34px', boxSizing: 'border-box',
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
+    ':focus-visible': { outline: '2px solid ' + tokens.colorBrandStroke1, outlineOffset: '-2px' },
   },
-  gridRowSelected: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
+  gridRowSelected: { backgroundColor: tokens.colorBrandBackground2, color: tokens.colorBrandForeground1 },
+  textCrop: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  sectionHeader: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap',
+    gap: '8px 16px', marginBottom: '12px',
   },
-  leftPaneFooter: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '2px 8px',
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground3,
-    flexShrink: 0,
-  },
+  sectionBody: { display: 'flex', flexDirection: 'column', gap: '10px', padding: '16px 20px', flex: 1, minHeight: 0 },
   resizer: {
-    height: '8px',
-    cursor: 'row-resize',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    ':hover': {
-      backgroundColor: tokens.colorNeutralBackground3,
-    },
+    height: '14px', cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    flexShrink: 0, ':hover > div': { backgroundColor: tokens.colorBrandStroke1 },
+    '@media (max-width: 1140px)': { display: 'none' },
   },
-  resizerPill: {
-    width: '48px',
-    height: '3px',
-    borderRadius: '2px',
-    backgroundColor: tokens.colorNeutralStroke1,
-  },
-  treemapCard: {
-    flex: 1,
-    minHeight: '140px',
-    display: 'flex',
-    flexDirection: 'column',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    overflow: 'hidden',
-  },
+  resizerPill: { width: '46px', height: '4px', borderRadius: '2px', backgroundColor: tokens.colorNeutralStroke1 },
+  treemapCard: { flex: 1, minHeight: '148px' },
   treemapToolbar: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '4px 10px',
-    backgroundColor: tokens.colorNeutralBackground3,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    gap: '8px',
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    padding: '6px 12px', flexShrink: 0, gap: '6px', flexWrap: 'wrap',
   },
   canvasWrap: {
-    position: 'relative',
-    flex: 1,
-    minHeight: 0,
-    backgroundColor: '#111418',
-    overflow: 'hidden',
+    position: 'relative', flex: 1, minHeight: '90px', backgroundColor: tokens.colorNeutralBackground2,
+    overflow: 'hidden', margin: '0 8px 8px', borderRadius: tokens.borderRadiusMedium,
   },
   statusBar: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    boxSizing: 'border-box',
-    height: '42px',
-    gap: '10px',
-    padding: '6px 12px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap',
+    boxSizing: 'border-box', minHeight: '46px', gap: '8px', padding: '8px 12px',
+    borderRadius: tokens.borderRadiusLarge, backgroundColor: tokens.colorNeutralBackground1,
+    boxShadow: tokens.shadow2, flexShrink: 0,
+  },
+  resultActions: {
+    display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap',
+    '@media (max-width: 800px)': { flexBasis: '100%' },
   },
 });
 
-const TREE_ROW_HEIGHT = 28;
+const TREE_ROW_HEIGHT = 36;
 
 function spliceTreeChildren(
   root: DiskTreeNode,
@@ -342,16 +275,17 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
       .then((res) => {
         setPresets(res.presets);
         if (res.presets.length > 0) {
-          setTargetPath(res.presets[0].path);
+          setTargetPath((current) => current || res.presets[0].path);
         }
       })
       .catch((e) => setErrorMsg(String(e)));
   }, []);
 
   const runAnalyze = async (pathToScan: string, saveHistory = false) => {
-    const trimmed = pathToScan.trim();
+    const trimmed = scanPath(pathToScan);
     if (!trimmed || scan.active || recycling) return;
     setErrorMsg(null);
+    setTargetPath(trimmed);
     try {
       const res = await scan.run({
         kind: 'disk_analysis',
@@ -362,6 +296,10 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
       });
       if (!res) return;
       setActiveExt(null);
+      setLeftTab('tree');
+      setRevealTreePath(null);
+      setRecycleResults([]);
+      setRecycleNotice(null);
       treemapHover.set(null);
       setReport(res);
       if (res.history_item) setHistory({ initialId: res.history_item.id });
@@ -377,11 +315,17 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
   };
 
   const runDupScan = async (rootPath: string) => {
-    if (scan.active || recycling) return;
+    const path = scanPath(rootPath);
+    if (!path || scan.active || recycling) return;
     setErrorMsg(null);
+    if (!report) setTargetPath(path);
     try {
-      const res = await scan.run({ kind: 'duplicate_files', path: rootPath, min_size_bytes: 512 * 1024 });
-      if (res) setDupReport(res);
+      const res = await scan.run({ kind: 'duplicate_files', path, min_size_bytes: 512 * 1024 });
+      if (res) {
+        setDupReport(res);
+        setRecycleNotice(null);
+        setRecycleResults([]);
+      }
     } catch (e) {
       setErrorMsg(String(e));
     }
@@ -504,6 +448,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
   };
 
   const handleCanvasClick = (leaf: PaintedLeaf) => {
+    setLeftTab('tree');
     selectAndRevealInTree(leaf.node.path);
     if (!leaf.node.is_dir && leaf.node.ext) {
       setActiveExt((prev) => (prev === leaf.node.ext ? prev : null));
@@ -544,11 +489,20 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
 
   const selectedNode = useMemo(() => {
     if (!report || !selectedPath) return report?.tree || null;
-    return findNodeByPath(report.tree, selectedPath) || report.tree;
+    const found = findNodeByPath(report.tree, selectedPath);
+    if (found) return found;
+    // A file below the loaded tree depth can still be selected in Largest files.
+    const file = report.largest_files.find((item) => item.path === selectedPath);
+    return file ? {
+      ...file, is_dir: false, is_aggregate: false, is_cache_hint: false,
+      aggregate_count: 0, file_count: 1, dir_count: 0, children: [],
+    } : null;
   }, [report, selectedPath]);
 
   const revealPath = (path: string) => {
-    void api.revealInExplorer(path).catch((error) => setErrorMsg(String(error)));
+    void api.revealInExplorer(path).then(({ ok }) => {
+      if (!ok) setErrorMsg(lang === 'zh' ? '无法定位该路径。' : 'The path is unavailable.');
+    }).catch((error) => setErrorMsg(String(error)));
   };
 
   const prepareRecycle = async (path: string, isDir: boolean, scanStartedAt: string) => {
@@ -572,9 +526,9 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
   };
 
   const confirmRecycle = async () => {
-    if (!recycleConfirmTarget || !report || scan.active || recycling) return;
+    if (!recycleConfirmTarget || scan.active || recycling) return;
     const { paths, duplicateGroup, review } = recycleConfirmTarget;
-    if (!duplicateGroup && review?.status !== 'ready') return;
+    if (!duplicateGroup && (!report || review?.status !== 'ready')) return;
     setRecycling(true);
     setErrorMsg(null);
     setRecycleNotice(null);
@@ -595,45 +549,45 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
       }
       const recycled = items.filter((item) => item.status === 'recycled');
       const targets = recycled.map((item) => item.path);
-      const rootRemoved = targets.some((target) => sameOrBelow(report.root_path, target));
-      const withinReport = recycled.filter(({ path }) => sameOrBelow(path, report.root_path));
-      let movedSize = 0;
-      let nextTree = report.tree;
-      let nextTotalBytes = report.total_bytes;
-      let nextTotalFiles = report.total_files;
-      let nextTotalDirs = report.total_dirs;
-      let nextLargest = report.largest_files;
+      const movedSize = recycled.reduce((total, item) => total + item.size_bytes, 0);
+      if (report) {
+        const rootRemoved = targets.some((target) => sameOrBelow(report.root_path, target));
+        const withinReport = recycled.filter(({ path }) => sameOrBelow(path, report.root_path));
+        let nextTree = report.tree;
+        let nextTotalBytes = report.total_bytes;
+        let nextTotalFiles = report.total_files;
+        let nextTotalDirs = report.total_dirs;
+        let nextLargest = report.largest_files;
 
-      for (const item of recycled) {
-        movedSize += item.size_bytes;
-      }
-      for (const item of withinReport) {
-        const { path: target, size_bytes } = item;
-        const { updated, removedBytes, removedFiles, removedDirs } = removeNodeFromTree(
-          nextTree,
-          target
-        );
-        nextTree = updated;
-        const deltaBytes = removedBytes > 0 ? removedBytes : size_bytes;
-        nextTotalBytes = Math.max(0, nextTotalBytes - deltaBytes);
-        const fileCount = 'file_count' in item ? item.file_count : 1;
-        const dirCount = 'dir_count' in item ? item.dir_count : 0;
-        nextTotalFiles = Math.max(0, nextTotalFiles - (removedFiles || fileCount));
-        nextTotalDirs = Math.max(0, nextTotalDirs - (removedDirs || dirCount));
-        nextLargest = nextLargest.filter((file) => !sameOrBelow(file.path, target));
-      }
+        for (const item of withinReport) {
+          const { path: target, size_bytes } = item;
+          const { updated, removedBytes, removedFiles, removedDirs } = removeNodeFromTree(
+            nextTree,
+            target
+          );
+          nextTree = updated;
+          const deltaBytes = removedBytes > 0 ? removedBytes : size_bytes;
+          nextTotalBytes = Math.max(0, nextTotalBytes - deltaBytes);
+          const fileCount = 'file_count' in item ? item.file_count : 1;
+          const dirCount = 'dir_count' in item ? item.dir_count : 0;
+          nextTotalFiles = Math.max(0, nextTotalFiles - (removedFiles || fileCount));
+          nextTotalDirs = Math.max(0, nextTotalDirs - (removedDirs || dirCount));
+          nextLargest = nextLargest.filter((file) => !sameOrBelow(file.path, target));
+        }
 
-      if (rootRemoved || withinReport.length > 0) {
-        setReport(rootRemoved ? null : {
-          ...report,
-          allocation: undefined,
-          total_bytes: nextTotalBytes,
-          total_files: nextTotalFiles,
-          total_dirs: nextTotalDirs,
-          tree: { ...nextTree, file_count: nextTotalFiles, dir_count: nextTotalDirs, size_bytes: nextTotalBytes },
-          largest_files: nextLargest,
-        });
-        if (report.allocation?.status === 'measured') setAllocationStale(true);
+        if (rootRemoved || withinReport.length > 0) {
+          setReport(rootRemoved ? null : {
+            ...report,
+            allocation: undefined,
+            total_bytes: nextTotalBytes,
+            total_files: nextTotalFiles,
+            total_dirs: nextTotalDirs,
+            tree: { ...nextTree, file_count: nextTotalFiles, dir_count: nextTotalDirs, size_bytes: nextTotalBytes },
+            largest_files: nextLargest,
+          });
+          if (report.allocation?.status === 'measured') setAllocationStale(true);
+        }
+        if (rootRemoved || withinReport.length > 0) setSelectedPath(rootRemoved ? null : nextTree.path);
       }
 
       const wasRecycled = (path: string) => targets.some((target) => sameOrBelow(path, target));
@@ -673,7 +627,6 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         prev ? prev.filter((entry) => !wasRecycled(entry.path)) : prev
       );
 
-      if (rootRemoved || withinReport.length > 0) setSelectedPath(rootRemoved ? null : nextTree.path);
       setZoomStack((prev) => prev.filter((path) => !wasRecycled(path)));
       const skipped = items.filter((item) => item.status === 'skipped').length;
       const failed = items.length - targets.length - skipped;
@@ -695,8 +648,65 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         ? `[其余 ${node.aggregate_count} 个较小项]`
         : `[+${node.aggregate_count} smaller items]`
       : node.name;
+  const activateRow = (event: React.KeyboardEvent<HTMLDivElement>, action: () => void) => {
+    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      action();
+    }
+  };
   const logicalSizeLabel = lang === 'zh' ? '逻辑大小' : 'Logical size';
   const allocation = report?.allocation;
+  const zh = lang === 'zh';
+  const busy = Boolean(scan.active) || recycling;
+  const detailView = leftTab === 'duplicates' || leftTab === 'orphans';
+  const duplicates = (
+    <div className={styles.sectionBody}>
+      <div className={styles.sectionHeader}>
+        <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+          <div className={styles.line}>
+            <DocumentCopy20Regular style={{ color: tokens.colorBrandForeground1 }} />
+            <Text weight="semibold">{dupReport
+              ? (zh ? '重复文件 · ' : 'Duplicate groups · ') + dupReport.total_groups.toLocaleString()
+              : (zh ? '重复文件' : 'Duplicate files')}</Text>
+            {dupReport && <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+              {zh ? '候选副本逻辑大小 ' : 'Copy size '}{formatBytes(dupReport.total_wasted_bytes)}
+              {' · '}{dupReport.elapsed_ms.toLocaleString()} ms
+            </Text>}
+          </div>
+          <Text block truncate size={200} title={dupReport?.root_path ?? report?.root_path}
+            style={{ color: tokens.colorNeutralForeground3, marginTop: 4 }}>
+            {dupReport?.root_path ?? report?.root_path}
+          </Text>
+        </div>
+        <Button disabled={busy || (!report && !targetPath.trim())} onClick={() => void runDupScan(report?.root_path ?? targetPath)}>
+          {dupReport ? (zh ? '重新查重' : 'Rescan duplicates') : (zh ? '开始查重' : 'Find duplicates')}
+        </Button>
+      </div>
+      {!dupReport ? null : dupReport.groups.length === 0 ? (
+        <Text style={{ color: tokens.colorNeutralForeground2 }}>
+          {zh ? '在 512 KiB 及以上的文件中没有发现重复项。' : 'No duplicates found among files of 512 KiB or larger.'}
+        </Text>
+      ) : (
+        <DuplicateResults lang={lang} groups={dupReport.groups} busy={busy} onReveal={revealPath}
+          onRecycle={(group) => {
+            const [kept, ...copies] = group.files;
+            if (!kept?.stamp) return;
+            const candidates = copies.flatMap((file) => file.stamp ? [{ path: file.path, stamp: file.stamp }] : []);
+            const paths = candidates.map((file) => file.path);
+            if (!paths.length) return;
+            setRecycleConfirmTarget({
+              paths,
+              size_bytes: group.wasted_bytes,
+              duplicateGroup: { hash: group.hash_hex, keeper: { path: kept.path, stamp: kept.stamp }, candidates },
+              label: lang === 'zh'
+                ? `保留最新 (${kept.path})，其余 ${paths.length} 个副本移入回收站`
+                : `Keep newest (${kept.path}), recycle ${paths.length} older copies`,
+            });
+          }}
+        />
+      )}
+    </div>
+  );
 
   return (
     <div className={styles.root}>
@@ -709,6 +719,8 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         <MessageBar intent={recycleResults.some((item) => item.status !== 'recycled') ? 'warning' : 'success'}>
           <MessageBarBody>
             {recycleNotice}
+            <Button size="small" appearance="subtle" icon={<Dismiss16Regular />}
+              aria-label={zh ? '关闭回收结果' : 'Dismiss results'} onClick={() => setRecycleNotice(null)} />
             <details open={recycleResults.some((item) => item.status !== 'recycled')}>
               <summary>{lang === 'zh' ? '查看每项结果' : 'Show item results'}</summary>
               <ul style={{ maxHeight: 128, overflowY: 'auto', overflowWrap: 'anywhere' }}>
@@ -725,95 +737,41 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         </MessageBar>
       )}
 
-      <div className={styles.toolbar}>
-        <div className={styles.presetRow}>
-          <Text size={200} weight="semibold">
-            {lang === 'zh' ? '扫描位置：' : 'Target:'}
-          </Text>
-          {presets.map((p) => (
-            <Button
-              key={p.path}
-              size="small"
-              appearance={targetPath === p.path ? 'primary' : 'outline'}
-              disabled={Boolean(scan.active) || recycling}
-              onClick={() => runAnalyze(p.path)}
-            >
-              {pickText(p.label, lang)}
-            </Button>
-          ))}
+      {!recycleConfirmTarget && (scan.active || scan.cancelled) && (
+        <div role="region" aria-label={zh ? '扫描进度' : 'Scan progress'} style={{
+          position: 'sticky', top: 0, zIndex: 2, padding: '8px 14px', flexShrink: 0,
+          backgroundColor: tokens.colorBrandBackground2, borderRadius: tokens.borderRadiusMedium,
+        }}>
+          <ScanStatusBar store={scan.statusStore} cancelled={scan.cancelled} cancel={scan.cancel} lang={lang} />
         </div>
+      )}
 
-        <div className={styles.inputRow}>
-          <div style={{ display: 'flex', gap: 8, flex: 1, minWidth: 280 }}>
-            <Input
-              size="small"
-              style={{ flex: 1 }}
-              contentBefore={<Search20Regular />}
-              placeholder={
-                lang === 'zh'
-                  ? '输入任意目录或盘符（例如 C:\\ 或 C:\\Users）'
-                  : 'Enter any drive or folder path (e.g. C:\\)'
-              }
-              value={targetPath}
-              onChange={(_, d) => setTargetPath(d.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void runAnalyze(targetPath);
-              }}
-            />
-            <Button
-              size="small"
-              appearance="primary"
-              disabled={Boolean(scan.active) || recycling || !targetPath.trim()}
-              onClick={() => runAnalyze(targetPath)}
-            >
-              {lang === 'zh' ? '开始分析' : 'Analyze'}
-            </Button>
-            <Button
-              size="small"
-              disabled={Boolean(scan.active) || recycling || !targetPath.trim()}
-              onClick={() => void runAnalyze(targetPath, true)}
-              title={lang === 'zh' ? '在本机记录目录和大文件路径及逻辑大小，便于对比变化' : 'Save folder and large file paths and logical sizes locally for comparison'}
-            >
-              {lang === 'zh' ? '分析并记录' : 'Analyze & save'}
-            </Button>
-          </div>
+      <DiskScanControls lang={lang} presets={presets} target={targetPath} onTarget={setTargetPath}
+        compact={Boolean(report || dupReport)} busy={busy} scanning={scan.active?.kind === 'disk_analysis'}
+        measure={measureAllocation} onMeasure={setMeasureAllocation}
+        onAnalyze={(path, save) => void runAnalyze(path, save)}
+        onDuplicates={(path) => void runDupScan(path)} onHistory={() => setHistory({})}
+        onBack={() => {
+          setReport(null);
+          setDupReport(null);
+          setLeftTab('tree');
+          setErrorMsg(null);
+          setRecycleNotice(null);
+          setRecycleResults([]);
+        }} />
 
-          <Button size="small" icon={<History16Regular />} disabled={Boolean(scan.active) || recycling}
-            onClick={() => setHistory({})}>
-            {lang === 'zh' ? '空间变化' : 'Space changes'}
-          </Button>
-          <Checkbox
-            checked={measureAllocation}
-            disabled={Boolean(scan.active) || recycling}
-            onChange={(_, data) => setMeasureAllocation(data.checked === true)}
-            label={lang === 'zh' ? '统计 NTFS 磁盘占用' : 'Measure NTFS allocation'}
-            title={lang === 'zh' ? '额外读取每个文件的分配信息，扫描可能更慢。' : 'Reads allocation information for each file and may take longer.'}
-          />
-
-          {report && (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <Badge size="small" appearance="tint" color="brand">
-                {logicalSizeLabel} · {formatBytes(report.total_bytes)}
-              </Badge>
-              {allocation?.status === 'measured' && (
-                <Badge size="small" appearance="tint" color="informative">
-                  {lang === 'zh' ? '已测得占用' : 'Measured allocation'} · {formatBytes(allocation.allocated_bytes)}
-                </Badge>
-              )}
-              <Badge size="small" appearance="outline">
-                {report.total_files.toLocaleString()} {lang === 'zh' ? '文件' : 'files'}
-              </Badge>
-              <Badge size="small" appearance="outline">
-                {report.total_dirs.toLocaleString()} {lang === 'zh' ? '目录' : 'dirs'}
-              </Badge>
-              <Badge size="small" appearance="tint" color="success">
-                {report.elapsed_ms} ms
-              </Badge>
-            </div>
-          )}
-        </div>
+      {report && <div className={styles.stats}>
+        <span>{logicalSizeLabel}<strong>{formatBytes(report.total_bytes)}</strong></span>
         {allocation?.status === 'measured' && (
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+          <span>{zh ? '实际占用' : 'Allocated'}<strong>{formatBytes(allocation.allocated_bytes)}</strong></span>
+        )}
+        <span>{zh ? '文件' : 'Files'}<strong>{report.total_files.toLocaleString()}</strong></span>
+        <span>{zh ? '目录' : 'Folders'}<strong>{report.total_dirs.toLocaleString()}</strong></span>
+        <Text size={200} style={{ marginLeft: 'auto' }}>
+          {zh ? '耗时 ' : 'Elapsed '}{report.elapsed_ms.toLocaleString()} ms
+        </Text>
+        {allocation?.status === 'measured' && (
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3, flexBasis: '100%' }}>
             {lang === 'zh'
               ? `统计普通文件数据的分配量 · ${allocation.hard_link_aliases} 个重复硬链接已去重`
               : `Regular file data allocation · ${allocation.hard_link_aliases} hard-link aliases excluded`}
@@ -833,17 +791,13 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         {allocationStale && (
           <Text size={200}>{lang === 'zh' ? '文件已变更。重新分析可更新磁盘占用。' : 'Files changed. Analyze again to update disk allocation.'}</Text>
         )}
-      </div>
-
-      {!recycleConfirmTarget && (
-        <ScanStatusBar store={scan.statusStore} cancelled={scan.cancelled} cancel={scan.cancel} lang={lang} />
-      )}
+      </div>}
 
       {visible && history && (
         <DiskHistoryDialog
           lang={lang}
           initialId={history.initialId}
-          targetPath={targetPath.trim()}
+          targetPath={scanPath(targetPath)}
           onClose={() => setHistory(null)}
           onCapture={(path) => {
             setHistory(null);
@@ -857,38 +811,37 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
       )}
 
       {!report ? (
-        <div
-          className={styles.paneCard}
-          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 }}
-        >
-          <Text size={400} weight="semibold">
-            {lang === 'zh' ? '高速磁盘空间透视分析' : 'High-Speed Disk Space Visualizer'}
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {lang === 'zh'
-              ? '点击上方快捷目录或盘符，通过可展开目录树、文件类型分布与 3D 曲面树图三栏联动快速定位大文件与冗余缓存。'
-              : 'Select a target folder or drive above to inspect directories, file types, and 3D cushion treemap.'}
-          </Text>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {lang === 'zh'
-              ? '用「分析并记录」保存清理前后的两次扫描，在「空间变化」里对比。每个位置在本机保留最近 10 次目录和 ≥100 MiB 文件的路径及大小。普通分析不保存记录。'
-              : 'Use Analyze & save before and after cleanup, then open Space changes. The last 10 scans per location store folder and ≥100 MiB file paths and sizes locally. Regular scans are not saved.'}
-          </Text>
-        </div>
+        dupReport && <div className={styles.paneCard} style={{ flex: '1 0 280px' }}>{duplicates}</div>
       ) : (
         <>
-          <div ref={splitRef} className={styles.workspaceSplit}>
-            {/* Top Split: Left TreeGrid / Largest Files + Right Extension Breakdown */}
-            <div className={mergeClasses(styles.topSplit, leftTab === 'duplicates' && styles.compactResults)}
-              style={{ height: `${topHeightPct}%` }}>
+          <div className={styles.tabs}>
+            <TabList size="small" selectedValue={leftTab} style={{ flexWrap: 'wrap' }}
+              aria-label={zh ? '分析结果' : 'Scan results'}
+              onTabSelect={(_, d) => handleSelectLeftTab(d.value as typeof leftTab)}>
+              <Tab value="tree">{zh ? '目录树' : 'Folders'}</Tab>
+              <Tab value="files">{zh ? '大文件' : 'Largest files'} ({report.largest_files.length})</Tab>
+              <Tab value="duplicates">
+                {zh ? '重复文件' : 'Duplicates'}{dupReport && ' (' + dupReport.total_groups + ')'}
+              </Tab>
+              <Tab value="orphans">
+                {zh ? '疑似残留' : 'App leftovers'}{orphanDirs && ' (' + orphanDirs.length + ')'}
+              </Tab>
+            </TabList>
+            <Text size={200} truncate title={report.root_path} style={{
+              color: tokens.colorNeutralForeground3, minWidth: 0, flex: '1 1 120px', textAlign: 'right',
+            }}>{report.root_path}</Text>
+          </div>
+          <div ref={splitRef} className={mergeClasses(styles.workspaceSplit, detailView && styles.fullWorkspace)}>
+            <div className={detailView ? styles.fullPane : styles.topSplit}
+              style={detailView ? undefined : { height: topHeightPct + '%' }}>
               {/* Left Pane */}
-              <div className={styles.paneCard}>
+              <div className={mergeClasses(styles.paneCard, detailView && styles.fullPane)}>
                 {leftTab === 'tree' ? (
                   <>
                     <div className={`${styles.tableHeader} ${styles.treeGridCols}`}>
                       <span>{lang === 'zh' ? '名称' : 'Name'}</span>
-                      <span>{lang === 'zh' ? '占比条' : 'Subtree %'}</span>
-                      <span style={{ textAlign: 'right' }}>{lang === 'zh' ? '比例' : '%'}</span>
+                      <span aria-hidden />
+                      <span style={{ textAlign: 'right' }}>{lang === 'zh' ? '占比' : 'Share'}</span>
                       <span style={{ textAlign: 'right' }}>{logicalSizeLabel}</span>
                       <span style={{ textAlign: 'right' }}>{lang === 'zh' ? '文件' : 'Files'}</span>
                     </div>
@@ -902,15 +855,21 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                         const pct =
                           row.parentBytes > 0
                             ? (row.node.size_bytes / row.parentBytes) * 100
-                            : 100;
+                            : 0;
                         const isSel = selectedPath === row.node.path;
                         return (
                           <div
                             key={`${row.node.path}-${row.depth}-${row.node.name}`}
-                            style={{ height: TREE_ROW_HEIGHT, boxSizing: 'border-box' }}
+                            style={{ height: TREE_ROW_HEIGHT, paddingBlock: 4, boxSizing: 'border-box' }}
                             className={`${styles.gridRow} ${styles.treeGridCols} ${
                               isSel ? styles.gridRowSelected : ''
                             }`}
+                            role="button" tabIndex={0} aria-pressed={isSel}
+                            aria-expanded={row.hasChildren ? row.isExpanded : undefined}
+                            onKeyDown={(e) => activateRow(e, () => {
+                              setSelectedPath(row.node.path);
+                              if (row.hasChildren) void toggleExpand(row.node);
+                            })}
                             onClick={() => setSelectedPath(row.node.path)}
                             onDoubleClick={() => {
                               if (row.node.is_dir && !row.node.is_aggregate) {
@@ -923,7 +882,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                                 display: 'flex',
                                 alignItems: 'center',
                                 gap: 4,
-                                paddingLeft: row.depth * 14,
+                                paddingLeft: Math.min(row.depth * 14, 84),
                                 minWidth: 0,
                               }}
                             >
@@ -974,7 +933,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                                 {formatNodeTitle(row.node)}
                               </span>
                               {row.node.is_cache_hint && (
-                                <Badge size="extra-small" appearance="tint" color="warning">
+                                <Badge size="small" appearance="tint" color="warning">
                                   {lang === 'zh' ? '缓存' : 'Cache'}
                                 </Badge>
                               )}
@@ -990,7 +949,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                             >
                               <div
                                 style={{
-                                  width: `${Math.max(1.5, pct)}%`,
+                                  width: `${Math.min(100, pct > 0 ? Math.max(1.5, pct) : 0)}%`,
                                   height: '100%',
                                   backgroundColor: row.node.is_cache_hint
                                     ? tokens.colorPaletteDarkOrangeBackground3
@@ -1030,35 +989,32 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                       <span>{lang === 'zh' ? '文件路径' : 'File Path'}</span>
                       <span>{lang === 'zh' ? '类型' : 'Ext'}</span>
                       <span style={{ textAlign: 'right' }}>{logicalSizeLabel}</span>
-                      <span style={{ textAlign: 'center' }}>{lang === 'zh' ? '定位' : 'Open'}</span>
+                      <span style={{ textAlign: 'center' }}>{zh ? '操作' : 'Actions'}</span>
                     </div>
                     <div className={styles.scrollBody}>
+                      {!report.largest_files.length && <div style={{ padding: 16 }}>
+                        <Text>{zh ? '这个位置没有可列出的文件。' : 'No files to list in this location.'}</Text>
+                      </div>}
                       {report.largest_files.map((lf, i) => (
                         <div
                           key={`${lf.path}-${i}`}
                           className={`${styles.gridRow} ${styles.largeFileCols} ${
                             selectedPath === lf.path ? styles.gridRowSelected : ''
                           }`}
+                          tabIndex={0} onKeyDown={(e) => activateRow(e, () => selectAndRevealInTree(lf.path))}
                           onClick={() => selectAndRevealInTree(lf.path)}
                         >
-                          <span
-                            title={lf.path}
-                            style={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                              fontFamily: 'Consolas, monospace',
-                            }}
-                          >
-                            {lf.path}
-                          </span>
-                          <Badge size="small" appearance="outline">
-                            {lf.ext}
-                          </Badge>
+                          <div style={{ minWidth: 0 }} title={lf.path}>
+                            <Text block truncate weight="semibold">{lf.name}</Text>
+                            <Text block truncate size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                              {lf.path}
+                            </Text>
+                          </div>
+                          <span title={lf.ext} className={styles.textCrop}>{lf.ext || '—'}</span>
                           <span style={{ textAlign: 'right', fontWeight: 600 }}>
                             {formatBytes(lf.size_bytes)}
                             {allocation?.status === 'measured' && (
-                              <Text block size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                              <Text block size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                                 {lang === 'zh' ? '占用' : 'Allocated'}{' '}
                                 {lf.allocated_bytes === undefined ? '—' : formatBytes(lf.allocated_bytes)}
                               </Text>
@@ -1069,6 +1025,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                               size="small"
                               appearance="subtle"
                               icon={<FolderOpen16Regular />}
+                              aria-label={(zh ? '定位 ' : 'Reveal ') + lf.name}
                               title={lang === 'zh' ? '在资源管理器中定位' : 'Reveal'}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1079,6 +1036,8 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                               size="small"
                               appearance="subtle"
                               icon={<Delete16Regular />}
+                              disabled={busy}
+                              aria-label={(zh ? '移入回收站 ' : 'Move to Recycle Bin ') + lf.name}
                               title={lang === 'zh' ? '移入回收站' : 'Move to Recycle Bin'}
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1090,83 +1049,22 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                       ))}
                     </div>
                   </>
-                ) : leftTab === 'duplicates' ? (
-                  <div className={styles.scrollBody} style={{ padding: 10, display: 'flex', flexDirection: 'column' }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginBottom: 8,
-                        gap: 8,
-                      }}
-                    >
-                      <Text size={200} weight="semibold">
-                        {dupReport
-                          ? lang === 'zh'
-                            ? `扫描耗时 ${dupReport.elapsed_ms}ms · ${dupReport.total_groups} 组重复文件 · 候选副本逻辑大小 ${formatBytes(dupReport.total_wasted_bytes)}`
-                            : `${dupReport.total_groups} duplicate groups · ${formatBytes(dupReport.total_wasted_bytes)} candidate logical size (${dupReport.elapsed_ms}ms)`
-                          : lang === 'zh'
-                          ? '重复文件扫描'
-                          : 'Duplicate file scan'}
-                      </Text>
+                ) : leftTab === 'duplicates' ? duplicates : (
+                  <div className={styles.scrollBody} style={{ padding: 16 }}>
+                    <div className={styles.sectionHeader}>
+                      <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                        <Text block weight="semibold">{zh ? '应用数据目录' : 'App data folders'}
+                          {orphanDirs && (zh ? ' · 未匹配 ' + orphanDirs.length + ' 项' : ' · ' + orphanDirs.length + ' unmatched')}
+                        </Text>
+                        <Text block size={200} style={{ color: tokens.colorNeutralForeground2 }}>
+                          {zh ? '检查本机 AppData 和 ProgramData。便携软件也可能使用这些目录，请先核对内容。'
+                            : 'Checks AppData and ProgramData on this PC. Portable apps may still use these folders. Verify their contents first.'}
+                        </Text>
+                      </div>
                       <Button
                         size="small"
                         appearance="outline"
-                        disabled={Boolean(scan.active) || recycling}
-                        onClick={() => void runDupScan(report.root_path)}
-                      >
-                        {dupReport ? (lang === 'zh' ? '重新查重' : 'Rescan') : (lang === 'zh' ? '开始查重' : 'Find duplicates')}
-                      </Button>
-                    </div>
-                    {!dupReport ? null : dupReport.groups.length === 0 ? (
-                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                        {lang === 'zh' ? '该目录下未发现大于 512 KB 的重复文件。' : 'No duplicate files (>512 KB) found.'}
-                      </Text>
-                    ) : (
-                      <DuplicateResults lang={lang} groups={dupReport.groups} busy={Boolean(scan.active) || recycling}
-                        onRecycle={(group) => {
-                          const [kept, ...copies] = group.files;
-                          if (!kept?.stamp) return;
-                          const candidates = copies.flatMap((file) => file.stamp ? [{ path: file.path, stamp: file.stamp }] : []);
-                          const paths = candidates.map((file) => file.path);
-                          if (!paths.length) return;
-                          setRecycleConfirmTarget({
-                            paths,
-                            size_bytes: group.wasted_bytes,
-                            duplicateGroup: { hash: group.hash_hex, keeper: { path: kept.path, stamp: kept.stamp }, candidates },
-                            label: lang === 'zh'
-                              ? `保留最新 (${kept.path})，其余 ${paths.length} 个副本移入回收站`
-                              : `Keep newest (${kept.path}), recycle ${paths.length} older copies`,
-                          });
-                        }}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <div className={styles.scrollBody} style={{ padding: 10 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginBottom: 8,
-                        gap: 8,
-                      }}
-                    >
-                      <Text size={200} weight="semibold">
-                        {orphanDirs
-                          ? lang === 'zh'
-                            ? `识别到 ${orphanDirs.length} 个未匹配本机已安装程序的 AppData / ProgramData 较大目录（删除前请核实是否为绿色免安装软件）`
-                            : `${orphanDirs.length} unmatched AppData / ProgramData directories (>1 MB)`
-                          : lang === 'zh'
-                          ? '正在比对本机软件清单...'
-                          : 'Matching installed apps...'}
-                      </Text>
-                      <Button
-                        size="small"
-                        appearance="outline"
-                        disabled={orphanLoading}
+                        disabled={orphanLoading || busy}
                         onClick={() => void runOrphanScan()}
                       >
                         {orphanLoading ? <Spinner size="tiny" /> : lang === 'zh' ? '重新检测' : 'Rescan'}
@@ -1190,14 +1088,14 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                               justifyContent: 'space-between',
                               alignItems: 'center',
                               gap: 10,
-                              padding: 8,
+                              flexWrap: 'wrap',
+                              padding: '10px 12px',
                               borderRadius: tokens.borderRadiusMedium,
-                              backgroundColor: tokens.colorNeutralBackground1,
-                              border: `1px solid ${tokens.colorNeutralStroke2}`,
+                              backgroundColor: tokens.colorNeutralBackground2,
                             }}
                           >
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div style={{ minWidth: 0, flex: '1 1 230px' }}>
+                              <div style={{ flexWrap: 'wrap', overflowWrap: 'anywhere', display: 'flex', alignItems: 'center', gap: 6 }}>
                                 <Text size={200} weight="semibold">
                                   {od.name}
                                 </Text>
@@ -1210,16 +1108,16 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                                 </Badge>
                               </div>
                               <Text
-                                size={100}
+                                size={200}
                                 truncate
                                 block
                                 title={od.path}
                                 style={{
-                                  fontFamily: 'Consolas, monospace',
+                                  fontFamily: tokens.fontFamilyMonospace,
                                   color: tokens.colorNeutralForeground3,
                                 }}
                               >
-                                {od.path} ({od.file_count} files · {od.modified_date})
+                                {od.path} · {od.file_count.toLocaleString()} {zh ? '个文件' : 'files'} · {od.modified_date}
                               </Text>
                             </div>
                             <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
@@ -1227,15 +1125,18 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                                 size="small"
                                 appearance="subtle"
                                 icon={<FolderOpen16Regular />}
+                                aria-label={(zh ? '定位 ' : 'Reveal ') + od.name}
+                                title={zh ? '在资源管理器中定位' : 'Reveal in Explorer'}
                                 onClick={() => revealPath(od.path)}
                               />
                               <Button
                                 size="small"
                                 appearance="outline"
                                 icon={<Delete16Regular />}
+                                disabled={busy}
                                 onClick={() => void prepareRecycle(od.path, true, od.scan_started_at)}
                               >
-                                {lang === 'zh' ? '回收站' : 'Recycle'}
+                                {zh ? '移入回收站' : 'Recycle'}
                               </Button>
                             </div>
                           </div>
@@ -1245,45 +1146,21 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                   </div>
                 )}
 
-                <div className={styles.leftPaneFooter}>
-                  <TabList
-                    size="small"
-                    selectedValue={leftTab}
-                    onTabSelect={(_, d) =>
-                      handleSelectLeftTab(d.value as 'tree' | 'files' | 'duplicates' | 'orphans')
-                    }
-                  >
-                    <Tab value="tree">{lang === 'zh' ? '所有文件' : 'All Files'}</Tab>
-                    <Tab value="files">
-                      {lang === 'zh'
-                        ? `最大文件 (${report.largest_files.length})`
-                        : `Largest (${report.largest_files.length})`}
-                    </Tab>
-                    <Tab value="duplicates">
-                      {lang === 'zh'
-                        ? `重复大文件${dupReport ? ` (${dupReport.total_groups})` : ''}`
-                        : `Duplicates${dupReport ? ` (${dupReport.total_groups})` : ''}`}
-                    </Tab>
-                    <Tab value="orphans">
-                      {lang === 'zh'
-                        ? `卸载残留${orphanDirs ? ` (${orphanDirs.length})` : ''}`
-                        : `Orphans${orphanDirs ? ` (${orphanDirs.length})` : ''}`}
-                    </Tab>
-                  </TabList>
-                </div>
               </div>
 
-              {/* Right Pane: Extensions Table */}
-              <div className={styles.paneCard}>
+              {!detailView && <div className={styles.paneCard}>
                 <div className={`${styles.tableHeader} ${styles.extGridCols}`}>
                   <span>{lang === 'zh' ? '扩展名' : 'Ext'}</span>
-                  <span>{lang === 'zh' ? '色' : 'C'}</span>
+                  <span aria-hidden />
                   <span>{lang === 'zh' ? '描述' : 'Description'}</span>
                   <span style={{ textAlign: 'right' }}>{logicalSizeLabel}</span>
                   <span style={{ textAlign: 'right' }}>{lang === 'zh' ? '占比' : '%'}</span>
                   <span style={{ textAlign: 'right' }}>{lang === 'zh' ? '文件' : 'Files'}</span>
                 </div>
                 <div className={styles.scrollBody}>
+                  {!report.extensions.length && <div style={{ padding: 16 }}>
+                    <Text>{zh ? '暂无文件类型数据。' : 'No file type data.'}</Text>
+                  </div>}
                   {report.extensions.map((ext) => {
                     const pct =
                       report.total_bytes > 0 ? (ext.size_bytes / report.total_bytes) * 100 : 0;
@@ -1294,9 +1171,12 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                         className={`${styles.gridRow} ${styles.extGridCols} ${
                           isAct ? styles.gridRowSelected : ''
                         }`}
+                        role="button" tabIndex={0} aria-pressed={isAct}
+                        title={(zh ? '在下方树图中高亮 ' : 'Highlight on the treemap ') + ext.ext}
+                        onKeyDown={(e) => activateRow(e, () => setActiveExt(isAct ? null : ext.ext))}
                         onClick={() => setActiveExt(isAct ? null : ext.ext)}
                       >
-                        <span style={{ fontWeight: 600 }}>{ext.ext}</span>
+                        <span className={styles.textCrop} title={ext.ext} style={{ fontWeight: 600 }}>{ext.ext}</span>
                         <span
                           style={{
                             width: 14,
@@ -1345,12 +1225,20 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                     );
                   })}
                 </div>
-              </div>
+              </div>}
             </div>
 
-            {/* Draggable Splitter */}
+            {!detailView && <>
             <div
-              className={mergeClasses(styles.resizer, leftTab === 'duplicates' && styles.compactTreemap)}
+              className={styles.resizer}
+              role="separator" tabIndex={0} aria-orientation="horizontal"
+              aria-valuenow={Math.round(topHeightPct)} aria-valuemin={25} aria-valuemax={78}
+              aria-label={zh ? '调整分区高度' : 'Resize panels'}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                e.preventDefault();
+                setTopHeightPct((previous) => Math.max(25, Math.min(78, previous + (e.key === 'ArrowUp' ? -5 : 5))));
+              }}
               onMouseDown={startResize}
               title={lang === 'zh' ? '上下拖动调整分区高度' : 'Drag to resize panes'}
             >
@@ -1358,9 +1246,9 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
             </div>
 
             {/* Bottom Pane: Full-width 3D Cushion Treemap */}
-            <div className={mergeClasses(styles.treemapCard, leftTab === 'duplicates' && styles.compactTreemap)}>
+            <div className={mergeClasses(styles.paneCard, styles.treemapCard)}>
               <div className={styles.treemapToolbar}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <div className={styles.line} style={{ flex: '1 1 280px' }}>
                   <Button
                     size="small"
                     appearance="subtle"
@@ -1368,7 +1256,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                     disabled={zoomStack.length <= 1}
                     onClick={() => setZoomStack((prev) => prev.slice(0, -1))}
                   >
-                    {lang === 'zh' ? '返回上级视口' : 'Zoom Out'}
+                    {lang === 'zh' ? '上一级' : 'Up'}
                   </Button>
                   <Button
                     size="small"
@@ -1385,7 +1273,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                       }
                     }}
                   >
-                    {lang === 'zh' ? '聚焦选中目录' : 'Focus Selected'}
+                    {lang === 'zh' ? '聚焦目录' : 'Focus folder'}
                   </Button>
                   {zoomStack.length > 1 && (
                     <Button
@@ -1394,35 +1282,31 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                       icon={<ZoomOut16Regular />}
                       onClick={() => setZoomStack([report.tree.path])}
                     >
-                      {lang === 'zh' ? '重置全局' : 'Reset Zoom'}
+                      {lang === 'zh' ? '重置' : 'Reset'}
                     </Button>
                   )}
-                  <Text size={200} truncate style={{ color: tokens.colorNeutralForeground2 }}>
+                  <Text size={200} truncate title={zoomRootNode?.path} style={{ minWidth: 0, flex: 1, color: tokens.colorNeutralForeground2 }}>
                     {zoomRootNode?.path}
                   </Text>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                  {activeExt && (
-                    <Badge
-                      size="small"
-                      appearance="filled"
-                      color="brand"
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setActiveExt(null)}
-                    >
-                      {lang === 'zh' ? `高亮 ${activeExt} (点击取消)` : `Filter: ${activeExt} ×`}
-                    </Badge>
+                <div className={styles.line}>
+                  {activeExt !== null && (
+                    <Button size="small" icon={<Dismiss16Regular />} iconPosition="after"
+                      onClick={() => setActiveExt(null)}>
+                      {zh ? '取消高亮 ' : 'Clear '}{activeExt}
+                    </Button>
                   )}
-                  <Text size={100} style={{ color: tokens.colorNeutralForeground3 }}>
+                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                     {lang === 'zh'
-                      ? '单击色块联动定位 · 双击目录聚焦下钻'
-                      : 'Click block to locate · Double-click to zoom'}
+                      ? '单击定位文件 · 双击聚焦目录'
+                      : 'Click to locate · Double-click to zoom'}
                   </Text>
                 </div>
               </div>
 
               <TreemapCanvas
+                lang={lang}
                 className={styles.canvasWrap}
                 root={zoomRootNode}
                 activeExt={activeExt}
@@ -1434,10 +1318,10 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                 onZoom={handleCanvasDoubleClick}
               />
             </div>
+            </>}
           </div>
 
-          {/* Bottom Status Bar */}
-          <div className={styles.statusBar}>
+          {!detailView && <div className={styles.statusBar}>
             <TreemapReadout
               hover={treemapHover}
               selectedNode={selectedNode}
@@ -1446,7 +1330,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
               lang={lang}
             />
             {selectedNode && !selectedNode.is_aggregate && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <div className={styles.resultActions}>
                 <Button
                   size="small"
                   appearance="subtle"
@@ -1479,16 +1363,16 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                 </Button>
                 <Button
                   size="small"
-                  appearance="primary"
+                  appearance="secondary"
                   icon={<Delete16Regular />}
-                  disabled={selectedNode.path === report.tree.path}
+                  disabled={busy || selectedNode.path === report.tree.path}
                   onClick={() => void prepareRecycle(selectedNode.path, selectedNode.is_dir, report.scan_started_at)}
                 >
                   {lang === 'zh' ? '移入回收站' : 'Move to Recycle Bin'}
                 </Button>
               </div>
             )}
-          </div>
+          </div>}
         </>
       )}
 
@@ -1520,7 +1404,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                   <Text
                     block
                     style={{
-                      fontFamily: 'Consolas, monospace',
+                      fontFamily: tokens.fontFamilyMonospace,
                       wordBreak: 'break-all',
                       fontWeight: 600,
                     }}
@@ -1529,17 +1413,16 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
                     {(recycleConfirmTarget.duplicateGroup || recycleConfirmTarget.review?.status === 'ready')
                       && ` (${formatBytes(recycleConfirmTarget.size_bytes)})`}
                   </Text>
-                  {recycleConfirmTarget.paths.length > 1 &&
-                    recycleConfirmTarget.paths.slice(0, 5).map((p) => (
-                      <Text
-                        key={p}
-                        size={100}
-                        block
-                        style={{ fontFamily: 'Consolas, monospace', color: tokens.colorNeutralForeground3 }}
-                      >
-                        • {p}
-                      </Text>
-                    ))}
+                  {recycleConfirmTarget.duplicateGroup && (
+                    <div style={{ maxHeight: '32vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+                      {recycleConfirmTarget.paths.map((p) => (
+                        <Text key={p} size={200} block
+                          style={{ fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground3 }}>
+                          • {p}
+                        </Text>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               {recycleConfirmTarget && !recycleConfirmTarget.duplicateGroup && (

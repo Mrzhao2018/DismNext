@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   Badge,
+  Input,
+  Spinner,
   Button,
   MessageBar,
   MessageBarBody,
@@ -8,13 +10,14 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
-import { ArrowUndo24Regular, History24Regular } from '@fluentui/react-icons';
+import { ArrowClockwiseRegular, ArrowUndoRegular, HistoryRegular, SearchRegular, SettingsRegular } from '@fluentui/react-icons';
 import { Lang, OptimizationGroupStatus, RegistrySnapshot, RestorePreview, api, pickText } from '../api';
 import { RestoreDialog } from './RestoreDialog';
 
 interface Props {
   lang: Lang;
   snapshots: RegistrySnapshot[];
+  onOpenOptimizer: () => void;
   onRefresh: () => Promise<void>;
   onGroupsUpdated: (groups: OptimizationGroupStatus[]) => void;
 }
@@ -27,49 +30,57 @@ const useStyles = makeStyles({
     gap: '12px',
     overflow: 'hidden',
   },
-  header: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '12px 16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+  row: {
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
   },
+  controls: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' },
   list: {
-    flex: 1,
-    overflowY: 'auto',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '10px',
+    flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px',
   },
   card: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-    padding: '14px 16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: 'flex', flexDirection: 'column', gap: '12px', padding: '18px 20px',
+    borderRadius: tokens.borderRadiusXLarge, backgroundColor: tokens.colorNeutralBackground1,
+    border: `1px solid ${tokens.colorNeutralStroke2}`, overflowWrap: 'anywhere',
+  },
+  empty: {
+    flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+    textAlign: 'center', gap: '16px', padding: '36px 24px', borderRadius: tokens.borderRadiusXLarge,
+    backgroundColor: tokens.colorNeutralBackground1, border: `1px solid ${tokens.colorNeutralStroke2}`,
+  },
+  symbol: {
+    display: 'grid', placeItems: 'center', width: '60px', height: '60px',
+    borderRadius: tokens.borderRadiusXLarge, backgroundColor: tokens.colorBrandBackground2,
+    color: tokens.colorBrandForeground1, fontSize: '30px',
+  },
+  muted: { color: tokens.colorNeutralForeground2, maxWidth: '32em', textAlign: 'center', textWrap: 'balance' },
+  details: {
+    color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200,
+    '& summary': { cursor: 'pointer', color: tokens.colorBrandForeground1 },
   },
   recItem: {
-    fontFamily: 'Consolas, monospace',
-    fontSize: '12px',
-    padding: '4px 8px',
-    borderRadius: tokens.borderRadiusSmall,
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground2,
-    overflowWrap: 'anywhere',
+    fontFamily: tokens.fontFamilyMonospace, padding: '8px 12px', marginTop: '6px',
+    borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground2,
   },
 });
 
 export const SnapshotView: React.FC<Props> = ({
   lang,
   snapshots,
+  onOpenOptimizer,
   onRefresh,
   onGroupsUpdated,
 }) => {
   const styles = useStyles();
+  const zh = lang === 'zh';
+  const [query, setQuery] = useState('');
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const needle = query.trim().toLowerCase();
+  const matches = snapshots.filter((s) => (!activeOnly || !s.restored) && (
+    !needle || [s.id, s.scope, s.created_at, pickText(s.item_name, lang), s.action_summary]
+      .some((text) => text.toLowerCase().includes(needle))
+    || s.records.some((r) => r.kind !== 'ShellRefresh' && [r.key, r.value_name].some((text) => text?.toLowerCase().includes(needle)))
+  ));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -127,80 +138,70 @@ export const SnapshotView: React.FC<Props> = ({
         </MessageBar>
       )}
 
-      <div className={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <History24Regular />
-          <div>
-            <Text size={400} weight="bold" block>
-              {lang === 'zh' ? '注册表快照与回滚' : 'Registry Snapshots & Rollback'}
-            </Text>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {lang === 'zh'
-                ? '回滚前请核对原值、优化后的值和当前值。检测到后续修改时，将暂停整份快照的回滚。'
-                : 'Review original, applied and current values. A conflict blocks the entire snapshot.'}
-            </Text>
-          </div>
+      <div className={styles.row}>
+        <Text size={400} weight="semibold">
+          {zh ? '注册表快照' : 'Registry snapshots'} · {snapshots.length}
+        </Text>
+        <div className={styles.controls}>
+          {!!snapshots.length && <>
+            <Input value={query} onChange={(_, data) => setQuery(data.value)} contentBefore={<SearchRegular />}
+              aria-label={zh ? '搜索快照' : 'Search snapshots'} placeholder={zh ? '名称、日期或注册表路径' : 'Name, date or key'} />
+            <Button aria-pressed={activeOnly} appearance={activeOnly ? 'primary' : 'secondary'}
+              onClick={() => setActiveOnly(!activeOnly)}>{zh ? '仅未回滚' : 'Not restored'}</Button>
+          </>}
+          <Button disabled={busyId !== null || refreshing} icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwiseRegular />}
+            onClick={async () => {
+              setRefreshing(true);
+              try { await onRefresh(); } finally { setRefreshing(false); }
+            }}>{zh ? '刷新' : 'Refresh'}</Button>
         </div>
-        <Button disabled={busyId !== null} onClick={() => onRefresh()}>
-          {lang === 'zh' ? '刷新快照列表' : 'Refresh'}
-        </Button>
       </div>
-
+      {!!snapshots.length && <Text style={{ color: tokens.colorNeutralForeground2 }}>
+        {zh ? '回滚前请核对原值、优化后的值和当前值。若有后续修改，整份快照将暂停回滚。'
+          : 'Compare the original, applied and current values. A conflict blocks the entire snapshot.'}
+      </Text>}
       <div className={styles.list}>
-        {snapshots.length === 0 ? (
-          <div className={styles.card}>
-            <Text style={{ color: tokens.colorNeutralForeground3 }}>
-              {lang === 'zh'
-                ? '尚无修改记录。在“系统优化”中切换任意开关后，此处会自动生成回滚快照。'
-                : 'No snapshots recorded yet. Modify any optimization setting to create one.'}
-            </Text>
+        {!snapshots.length ? (
+          <div className={styles.empty}>
+            <span className={styles.symbol}><HistoryRegular /></span>
+            <Text size={500} weight="semibold">{zh ? '暂无快照' : 'No snapshots yet'}</Text>
+            <Text className={styles.muted}>{zh
+              ? '在系统优化中修改支持回滚的注册表设置时，原值会自动保存在这里。回滚前可以逐项对比变化。'
+              : 'When you change a supported registry setting in Optimization, its original value is saved here for review and rollback.'}</Text>
+            <Button appearance="primary" icon={<SettingsRegular />} onClick={onOpenOptimizer}>
+              {zh ? '查看系统优化' : 'Open Optimization'}
+            </Button>
           </div>
-        ) : (
-          snapshots.map((s) => (
-            <div key={s.id} className={styles.card}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <Text size={400} weight="bold">
-                    {pickText(s.item_name, lang)}
-                  </Text>
-                  <Badge appearance="tint" color="informative">
-                    {s.scope}
-                  </Badge>
-                  <Badge appearance="outline">{s.action_summary}</Badge>
-                  {s.restored && (
-                    <Badge appearance="filled" color="success">
-                      {lang === 'zh' ? '已回滚' : 'Restored'}
-                    </Badge>
-                  )}
-                </div>
-                <Button
-                  appearance="primary"
-                  icon={<ArrowUndo24Regular />}
-                  disabled={busyId !== null}
-                  onClick={() => void handlePreview(s)}
-                >
-                  {busyId === s.id
-                    ? lang === 'zh'
-                      ? '处理中…'
-                      : 'Working…'
-                    : lang === 'zh'
-                    ? '预览回滚'
-                    : 'Preview rollback'}
-                </Button>
+        ) : !matches.length ? (
+          <div className={styles.empty}>
+            <Text size={400}>{zh ? '没有匹配的快照' : 'No matching snapshots'}</Text>
+            <Button onClick={() => { setActiveOnly(false); setQuery(''); }}>{zh ? '清除筛选' : 'Clear filters'}</Button>
+          </div>
+        ) : matches.map((s) => {
+          const records = s.records.filter((rec) => rec.kind !== 'ShellRefresh');
+          return <article key={s.id} className={styles.card}>
+            <div className={styles.row}>
+              <div className={styles.controls}>
+                <Text size={400} weight="semibold">{pickText(s.item_name, lang)}</Text>
+                <Badge appearance="tint" color="informative">{s.scope}</Badge>
+                {s.restored && <Badge appearance="tint" color="success">{zh ? '已回滚' : 'Restored'}</Badge>}
               </div>
-              <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {s.id} · {s.created_at} · {s.records.filter((rec) => rec.kind !== 'ShellRefresh').length}{' '}
-                {lang === 'zh' ? '条键值记录' : 'registry records'}
-              </Text>
-              {s.records.filter((rec) => rec.kind !== 'ShellRefresh').slice(0, 6).map((rec, idx) => (
-                <div key={idx} className={styles.recItem}>
-                  [{rec.kind}] {rec.key}
-                  {rec.value_name !== undefined ? ` -> "${rec.value_name || '(Default)'}"` : ''}
-                </div>
-              ))}
+              <Button icon={<ArrowUndoRegular />} disabled={busyId !== null || refreshing}
+                onClick={() => void handlePreview(s)}>
+                {busyId === s.id ? zh ? '处理中…' : 'Working…' : zh ? '预览回滚' : 'Preview rollback'}
+              </Button>
             </div>
-          ))
-        )}
+            <Text>{s.created_at} · {s.action_summary}</Text>
+            <details className={styles.details}>
+              <summary>{zh ? '查看记录' : 'View records'} ({records.length})</summary>
+              <div className={styles.recItem}>ID · {s.id}</div>
+              {records.map((rec, i) => <div key={i} className={styles.recItem}>
+                [{rec.kind}] {rec.key}
+                {rec.value_name !== undefined ? ' → ' + (rec.value_name || (zh ? '（默认）' : '(Default)')) : ''}
+              </div>)}
+            </details>
+          </article>;
+        })}
       </div>
       {review && (
         <RestoreDialog

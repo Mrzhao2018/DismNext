@@ -7,14 +7,18 @@ import { ShieldLock16Regular } from '@fluentui/react-icons';
 import { formatBytes, type Lang, type PackageInventory, type PackageInventoryItem } from '../api';
 
 const useStyles = makeStyles({
-  stack: { display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0 },
+  stack: { display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 },
   line: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px' },
   entry: {
-    display: 'flex', flexDirection: 'column', gap: '4px', padding: '10px 12px',
-    backgroundColor: tokens.colorNeutralBackground2, borderRadius: tokens.borderRadiusMedium,
+    display: 'flex', flexDirection: 'column', gap: '6px', padding: '10px 0',
+    borderTop: '1px solid ' + tokens.colorNeutralStroke2,
     fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere',
   },
-  path: { fontFamily: 'Consolas, monospace', color: tokens.colorNeutralForeground2, userSelect: 'text' },
+  disclosure: {
+    color: tokens.colorBrandForeground1, cursor: 'pointer',
+    fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
+  },
+  path: { fontFamily: 'Consolas, monospace', color: tokens.colorNeutralForeground2, userSelect: 'text', marginTop: '4px' },
   muted: { color: tokens.colorNeutralForeground3 },
 });
 
@@ -42,7 +46,7 @@ function InventoryEntry({ item, lang }: { item: PackageInventoryItem; lang: Lang
     <div role="listitem" className={styles.entry}>
       <div className={styles.line}>
         <Text weight="semibold">{kind}</Text>
-        <Badge size="small" appearance="tint" color={item.status === 'pending' ? 'warning' : 'subtle'}>{status}</Badge>
+        <Badge appearance="tint" color={item.status === 'pending' ? 'warning' : 'subtle'}>{status}</Badge>
         <Text weight="semibold" style={{ marginLeft: 'auto' }}>{formatBytes(item.size_bytes)}</Text>
       </div>
       <div className={styles.line}>
@@ -51,7 +55,10 @@ function InventoryEntry({ item, lang }: { item: PackageInventoryItem; lang: Lang
         <Text size={200}>{zh ? `${item.file_count} 个文件` : `${item.file_count} ${item.file_count === 1 ? 'file' : 'files'}`}</Text>
         {modified && <Text size={200}>{zh ? '最近修改' : 'Last modified'} {modified}</Text>}
       </div>
-      <Text size={200} className={styles.path}>{item.path}</Text>
+      <details>
+        <summary className={styles.disclosure}>{zh ? '查看文件位置' : 'Show file location'}</summary>
+        <Text block size={200} className={styles.path}>{item.path}</Text>
+      </details>
     </div>
   );
 }
@@ -63,7 +70,7 @@ export function PackageInventoryList({ lang, inventory }: { lang: Lang; inventor
   const total = formatBytes(inventory.items.reduce((sum, item) => sum + item.size_bytes, 0));
   return (
     <div className={styles.stack}>
-      <Text weight="semibold">
+      <Text weight="semibold" size={400}>
         {zh ? `已列出 ${count} 项，共 ${total}，不计入可清理空间。`
           : `${count} listed · ${total} excluded from cleanup totals.`}
       </Text>
@@ -85,7 +92,8 @@ export function PackageInventoryList({ lang, inventory }: { lang: Lang; inventor
         <Text>{zh ? '本次未列出更新包或运行时。' : 'No updates or runtimes were listed in this scan.'}</Text>
       ) : (
         <div role="list" aria-label={zh ? '更新包与运行时' : 'Updates and runtimes'} className={styles.stack}>
-          {inventory.items.map((item) => <InventoryEntry key={item.path} item={item} lang={lang} />)}
+          {[...inventory.items].sort((a, b) => b.size_bytes - a.size_bytes)
+            .map((item) => <InventoryEntry key={item.path} item={item} lang={lang} />)}
         </div>
       )}
     </div>
@@ -113,7 +121,7 @@ export function PackageInventoryButton({ lang, inventory, scanned }: {
   }
   return (
     <>
-      <Button size="small" icon={<ShieldLock16Regular />} onClick={() => setOpen(true)}>
+      <Button icon={<ShieldLock16Regular />} onClick={() => setOpen(true)}>
         {title} ({inventory.items.length}) · {readOnly}
         {inventory.partial && <Badge size="small" color="warning">{zh ? '部分结果' : 'Partial'}</Badge>}
       </Button>

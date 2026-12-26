@@ -1,42 +1,18 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Badge,
-  Button,
-  FluentProvider,
-  Spinner,
-  Text,
-  makeStyles,
-  tokens,
-  webDarkTheme,
-  webLightTheme,
-} from '@fluentui/react-components';
-import {
-  Apps24Regular,
-  Broom24Regular,
-  DataPie24Regular,
-  DeveloperBoardRegular,
-  History24Regular,
-  HomeRegular,
-  PuzzlePieceRegular,
-  Rocket24Regular,
-  Settings24Regular,
-  ShieldCheckmark24Regular,
-  ToolboxRegular,
-  WeatherMoon24Regular,
-  WeatherSunny24Regular,
-} from '@fluentui/react-icons';
+import { Button, FluentProvider, Spinner, Text, tokens } from '@fluentui/react-components';
+import { Workspace } from './Workspace';
+import { appTheme, textSizes, type TextSize } from './theme';
+import type { Destination } from './navigation';
 import {
   type CleanupRulesPayload,
   type CleanupScope,
   Lang,
   api,
-  formatBytes,
 } from './api';
 import { DashboardTargetTab, DashboardView } from './views/DashboardView';
 import { ScanStatusBar } from './ScanStatusBar';
 import { MaintenanceProvider, MaintenanceStatusBar } from './MaintenanceJobs';
 import { useScanJob } from './useScanJob';
-import { navigationLabel } from './i18n';
 import { calculateRecommendedBytes, scopeForRule } from './cleanupSelection';
 
 const SpaceRecycleView = lazy(() =>
@@ -68,102 +44,6 @@ const RescueView = lazy(() =>
 );
 
 type NavTab = DashboardTargetTab;
-
-const useStyles = makeStyles({
-  shell: {
-    display: 'flex',
-    height: '100vh',
-    width: '100vw',
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground1,
-    overflow: 'hidden',
-    '@media (max-width: 700px)': { flexDirection: 'column' },
-  },
-  sidebar: {
-    width: '220px',
-    padding: '16px 12px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    overflowY: 'auto',
-    '@media (max-width: 900px)': {
-      width: '150px',
-      padding: '10px 6px',
-    },
-    '@media (max-width: 700px)': {
-      width: 'auto',
-      padding: '6px',
-      flexDirection: 'row',
-      alignItems: 'center',
-      overflowX: 'auto',
-      overflowY: 'hidden',
-    },
-  },
-  brand: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-    padding: '4px 8px 16px 8px',
-    '@media (max-width: 700px)': { display: 'none' },
-  },
-  navStack: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    '@media (max-width: 700px)': { flexDirection: 'row' },
-  },
-  navBtn: {
-    justifyContent: 'flex-start',
-    height: '40px',
-    whiteSpace: 'nowrap',
-  },
-  mainCol: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    minWidth: 0,
-    padding: '16px',
-    gap: '12px',
-    overflow: 'hidden',
-    '@media (max-width: 700px)': { padding: '8px', gap: '8px' },
-  },
-  topBanner: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '16px',
-    padding: '12px 18px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    flexShrink: 0,
-    '@media (max-width: 700px)': { flexWrap: 'wrap', gap: '8px', padding: '8px 10px' },
-  },
-  diskBarTrack: {
-    width: '280px',
-    height: '10px',
-    borderRadius: '999px',
-    backgroundColor: tokens.colorNeutralBackground4,
-    overflow: 'hidden',
-    display: 'flex',
-    '@media (max-width: 700px)': { width: 'min(220px, 50vw)' },
-  },
-  contentArea: {
-    display: 'flex',
-    flexDirection: 'column',
-    flex: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
-  viewArea: {
-    flex: '1 1 0',
-    minHeight: 0,
-    overflow: 'auto',
-  },
-});
 
 const LANGUAGE_KEY = 'dismnext-language';
 const THEME_KEY = 'dismnext-theme';
@@ -211,10 +91,12 @@ function useResource<T>(fetchData: () => Promise<T>, enabled = true) {
 }
 
 const AppShell: React.FC<{
+  size: TextSize;
+  onSize: (size: TextSize) => void;
   dark: boolean;
   onToggleTheme: () => void;
-}> = ({ dark, onToggleTheme }) => {
-  const styles = useStyles();
+}> = ({ dark, onToggleTheme, size, onSize }) => {
+  const [requestedPanel, setRequestedPanel] = useState<{ mode: 'appx' | 'components' | 'windows_apps' } | null>(null);
   const [lang, setLang] = useState<Lang>(() => storedPreference(LANGUAGE_KEY) === 'en' ? 'en' : 'zh');
   const [tab, setTab] = useState<NavTab>('dashboard');
   const [requestedRule, setRequestedRule] = useState<string | null>(null);
@@ -288,8 +170,17 @@ const AppShell: React.FC<{
     [cleanupEntries, cleanupSummary]
   );
 
-  const disk = sysPayload?.system.system_disk;
-  const usedPct = disk && disk.total_bytes > 0 ? (disk.used_bytes / disk.total_bytes) * 100 : 0;
+  const openDestination = (id: Destination) => {
+    if (id === 'developer' || id === 'apps') {
+      setCleanupScope(id);
+      navigate('cleanup');
+    } else if (id === 'components' || id === 'windows_apps') {
+      setRequestedPanel({ mode: id });
+      navigate('appx');
+    } else {
+      navigate(id);
+    }
+  };
 
   const resourceFeedback = (label: string, error: string | null, retry: () => Promise<void>) => (
     error ? (
@@ -314,227 +205,28 @@ const AppShell: React.FC<{
   );
 
   return (
-    <div className={styles.shell}>
-      <aside className={styles.sidebar}>
-        <div>
-          <div className={styles.brand}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ShieldCheckmark24Regular style={{ color: tokens.colorBrandForeground1 }} />
-              <Text size={500} weight="bold">
-                DismNext
-              </Text>
-            </div>
-            <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-              {lang === 'zh' ? '现代 Windows 清理与优化' : 'Modern System Maintenance'}
-            </Text>
-          </div>
-
-          <div className={styles.navStack}>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'dashboard' ? 'primary' : 'subtle'}
-              icon={<HomeRegular style={{ fontSize: 22 }} />}
-              onClick={() => navigate('dashboard')}
-            >
-              {navigationLabel('dashboard', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'cleanup' ? 'primary' : 'subtle'}
-              icon={<Broom24Regular />}
-              onClick={() => navigate('cleanup')}
-            >
-              {navigationLabel('cleanup', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'diskmap' ? 'primary' : 'subtle'}
-              icon={<DataPie24Regular />}
-              onClick={() => navigate('diskmap')}
-            >
-              {navigationLabel('diskmap', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'drivers' ? 'primary' : 'subtle'}
-              icon={<DeveloperBoardRegular style={{ fontSize: 22 }} />}
-              onClick={() => navigate('drivers')}
-            >
-              {navigationLabel('drivers', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'features' ? 'primary' : 'subtle'}
-              icon={<PuzzlePieceRegular style={{ fontSize: 22 }} />}
-              onClick={() => navigate('features')}
-            >
-              {navigationLabel('features', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'optimize' ? 'primary' : 'subtle'}
-              icon={<Settings24Regular />}
-              onClick={() => navigate('optimize')}
-            >
-              {navigationLabel('optimize', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'startup' ? 'primary' : 'subtle'}
-              icon={<Rocket24Regular />}
-              onClick={() => navigate('startup')}
-            >
-              {navigationLabel('startup', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'appx' ? 'primary' : 'subtle'}
-              icon={<Apps24Regular />}
-              onClick={() => navigate('appx')}
-            >
-              {navigationLabel('appx', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'rescue' ? 'primary' : 'subtle'}
-              icon={<ToolboxRegular style={{ fontSize: 22 }} />}
-              onClick={() => navigate('rescue')}
-            >
-              {navigationLabel('rescue', lang)}
-            </Button>
-            <Button
-              className={styles.navBtn}
-              appearance={tab === 'snapshots' ? 'primary' : 'subtle'}
-              icon={<History24Regular />}
-              onClick={() => navigate('snapshots')}
-            >
-              {navigationLabel('snapshots', lang)}{snapshots && ` (${snapshots.length})`}
-            </Button>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Button
-            appearance="outline"
-            icon={dark ? <WeatherSunny24Regular /> : <WeatherMoon24Regular />}
-            onClick={onToggleTheme}
-          >
-            {dark
-              ? lang === 'zh'
-                ? '浅色主题'
-                : 'Light Mode'
-              : lang === 'zh'
-              ? '深色主题'
-              : 'Dark Mode'}
-          </Button>
-          <Button
-            appearance="outline"
-            onClick={toggleLanguage}
-          >
-            {lang === 'zh' ? 'English UI' : '简体中文界面'}
-          </Button>
-        </div>
-      </aside>
-
-      <main className={styles.mainCol}>
-        <header className={styles.topBanner}>
-          {sysPayload ? (
-            <>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <Text size={400} weight="bold">
-                    {sysPayload.system.product_name} {sysPayload.system.display_version}
-                  </Text>
-                  <Badge appearance="tint" color="brand">
-                    Build {sysPayload.system.build}.{sysPayload.system.ubr}
-                  </Badge>
-                  <Badge appearance="outline">{sysPayload.system.arch}</Badge>
-                  <Badge
-                    appearance="tint"
-                    color={sysPayload.system.is_admin ? 'success' : 'warning'}
-                  >
-                    {sysPayload.system.is_admin
-                      ? lang === 'zh'
-                        ? '管理员权限'
-                        : 'Administrator'
-                      : lang === 'zh'
-                      ? '标准用户（部分系统项只读）'
-                      : 'Standard User'}
-                  </Badge>
-                  {!sysPayload.system.is_admin && (
-                    <Button
-                      size="small"
-                      appearance="primary"
-                      disabled={elevating || elevationRelaunching}
-                      onClick={handleElevate}
-                    >
-                      {elevating
-                        ? lang === 'zh'
-                          ? '正在提权重启...'
-                          : 'Elevating...'
-                        : lang === 'zh'
-                        ? '一键提权为管理员'
-                        : 'Elevate to Admin'}
-                    </Button>
-                  )}
-                  {elevationRelaunching && (
-                    <Text size={100}>
-                      {lang === 'zh' ? '请在新打开的管理员窗口中继续。' : 'Continue in the new administrator window.'}
-                    </Text>
-                  )}
-                  {elevateErr && (
-                    <Text size={100} style={{ color: tokens.colorPaletteRedForeground1 }}>
-                      {elevateErr}
-                    </Text>
-                  )}
-                </div>
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {lang === 'zh'
-                    ? `规则库基线 ${sysPayload.catalog.base_version} · 已启用 ${cleanupEntries?.length ?? '—'} 条空间规则 · ${sysPayload.catalog.optimization_items_total} 项系统优化`
-                    : `Catalog ${sysPayload.catalog.base_version} · ${cleanupEntries?.length ?? '—'} cleanup rules · ${sysPayload.catalog.optimization_items_total} tweaks`}
-                </Text>
-              </div>
-
-              {disk && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
-                  <Text size={200} weight="semibold">
-                    {disk.root} {formatBytes(disk.free_bytes)}{' '}
-                    {lang === 'zh' ? '可用 / 共' : 'free of'} {formatBytes(disk.total_bytes)}
-                  </Text>
-                  <div className={styles.diskBarTrack}>
-                    <div
-                      style={{
-                        width: `${usedPct}%`,
-                        backgroundColor: tokens.colorBrandBackground,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            resourceFeedback(lang === 'zh' ? '加载系统信息' : 'Load system info', system.error, system.reload)
-          )}
-        </header>
-
-        <section className={styles.contentArea}>
-          <MaintenanceStatusBar lang={lang} />
-          {(scanning || tab === 'dashboard' || tab === 'cleanup') && (
-            <ScanStatusBar store={cleanupScan.statusStore} cancelled={cleanupScan.cancelled} cancel={cleanupScan.cancel} lang={lang} />
-          )}
-          {(tab === 'dashboard' || tab === 'cleanup') && scanError &&
-            scanError.scope === (tab === 'dashboard' ? 'all' : cleanupScope) && resourceFeedback(
-            lang === 'zh' ? '扫描清理规则' : 'Scan cleanup rules', scanError.message, () => handleScan(scanError.scope),
-          )}
-          {(tab === 'dashboard' || (tab === 'cleanup' && cleanupEntries !== null)) && cleanup.error && cleanupFeedback(cleanup.error)}
-          {(tab === 'dashboard' || (tab === 'snapshots' && snapshots !== null)) && snapshotList.error && snapshotFeedback(snapshotList.error)}
-          {tab === 'optimize' && optGroups !== null && optimizer.error && resourceFeedback(
-            lang === 'zh' ? '加载系统优化项' : 'Load optimization controls', optimizer.error, optimizer.reload,
-          )}
-          <div className={styles.viewArea}>
-          {visitedTabs.has('cleanup') && cleanupEntries !== null && (
-            <div hidden={tab !== 'cleanup'} style={{ height: '100%' }}>
-              <Suspense fallback={viewLoading}>
+    <Workspace lang={lang} tab={tab} navigate={openDestination} onLanguage={toggleLanguage}
+      size={size} onSize={onSize} dark={dark} onToggleTheme={onToggleTheme} payload={sysPayload}
+      snapshots={snapshots?.length ?? null} onElevate={handleElevate} elevating={elevating}
+      relaunching={elevationRelaunching} error={elevateErr}>
+      {!sysPayload && resourceFeedback(lang === 'zh' ? '加载系统信息' : 'Load system info', system.error, system.reload)}
+      <MaintenanceStatusBar lang={lang} />
+      {(scanning || tab === 'dashboard' || tab === 'cleanup') && (
+        <ScanStatusBar store={cleanupScan.statusStore} cancelled={cleanupScan.cancelled} cancel={cleanupScan.cancel} lang={lang} />
+      )}
+      {(tab === 'dashboard' || tab === 'cleanup') && scanError &&
+        scanError.scope === (tab === 'dashboard' ? 'all' : cleanupScope) && resourceFeedback(
+        lang === 'zh' ? '扫描清理规则' : 'Scan cleanup rules', scanError.message, () => handleScan(scanError.scope),
+      )}
+      {(tab === 'dashboard' || (tab === 'cleanup' && cleanupEntries !== null)) && cleanup.error && cleanupFeedback(cleanup.error)}
+      {(tab === 'dashboard' || (tab === 'snapshots' && snapshots !== null)) && snapshotList.error && snapshotFeedback(snapshotList.error)}
+      {tab === 'optimize' && optGroups !== null && optimizer.error && resourceFeedback(
+        lang === 'zh' ? '加载系统优化项' : 'Load optimization controls', optimizer.error, optimizer.reload,
+      )}
+      <div className="dn-view" data-view={tab}>
+        {visitedTabs.has('cleanup') && cleanupEntries !== null && (
+          <div hidden={tab !== 'cleanup'} style={{ height: '100%' }}>
+            <Suspense fallback={viewLoading}>
               <SpaceRecycleView
                 visible={tab === 'cleanup'}
                 scope={cleanupScope}
@@ -567,12 +259,12 @@ const AppShell: React.FC<{
                   await handleScan();
                 }}
               />
-              </Suspense>
-            </div>
-          )}
-          {visitedTabs.has('diskmap') && (
-            <div hidden={tab !== 'diskmap'} style={{ height: '100%' }}>
-              <Suspense fallback={viewLoading}>
+            </Suspense>
+          </div>
+        )}
+        {visitedTabs.has('diskmap') && (
+          <div hidden={tab !== 'diskmap'} style={{ height: '100%' }}>
+            <Suspense fallback={viewLoading}>
               <DiskAnalyzerView
                 visible={tab === 'diskmap'}
                 lang={lang}
@@ -587,72 +279,76 @@ const AppShell: React.FC<{
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
                 }
               />
-              </Suspense>
+            </Suspense>
+          </div>
+        )}
+        <Suspense fallback={viewLoading}>
+          <div hidden={tab !== 'dashboard'} style={{ height: '100%' }}>
+            <DashboardView
+              lang={lang}
+              sysPayload={sysPayload}
+              cleanupEntries={cleanupEntries}
+              candidateBytes={cleanupSummary?.cleanable_bytes ?? null}
+              recommendedBytes={recommendedBytes}
+              snapshotCount={snapshots?.length ?? null}
+              scanning={scanning}
+              onScanCleanup={() => handleScan('all')}
+              onRefreshSystem={system.reload}
+              onNavigate={(target) => {
+                if (target === 'appx') setRequestedPanel({ mode: 'appx' });
+                if (target === 'cleanup') setCleanupScope('all');
+                navigate(target);
+              }}
+              onSystemUpdated={(sys) =>
+                setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
+              }
+            />
+          </div>
+          {visitedTabs.has('features') && (
+            <div hidden={tab !== 'features'} style={{ height: '100%' }}>
+              <FeaturesView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
             </div>
           )}
-          <Suspense fallback={viewLoading}>
-            <div hidden={tab !== 'dashboard'} style={{ height: '100%' }}>
-              <DashboardView
-                lang={lang}
-                sysPayload={sysPayload}
-                cleanupEntries={cleanupEntries}
-                candidateBytes={cleanupSummary?.cleanable_bytes ?? null}
-                recommendedBytes={recommendedBytes}
-                snapshotCount={snapshots?.length ?? null}
-                scanning={scanning}
-                onScanCleanup={() => handleScan('all')}
-                onNavigate={(target) => {
-                  if (target === 'cleanup') setCleanupScope('all');
-                  navigate(target);
-                }}
-                onSystemUpdated={(sys) =>
-                  setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
-                }
-              />
+          {visitedTabs.has('rescue') && (
+            <div hidden={tab !== 'rescue'} style={{ height: '100%' }}>
+              <RescueView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
             </div>
-            {visitedTabs.has('features') && (
-              <div hidden={tab !== 'features'} style={{ height: '100%' }}>
-                <FeaturesView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
-              </div>
-            )}
-            {visitedTabs.has('rescue') && (
-              <div hidden={tab !== 'rescue'} style={{ height: '100%' }}>
-                <RescueView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
-              </div>
-            )}
-            {tab === 'cleanup' ? (cleanupEntries === null ? cleanupFeedback(cleanup.error) : null
-            ) : tab === 'diskmap' ? null : tab === 'drivers' ? (
-              <DriverView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
-            ) : tab === 'startup' ? (
-              <StartupView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
-            ) : tab === 'appx' ? (
-              <AppxView lang={lang} />
-            ) : tab === 'optimize' ? optGroups === null ? resourceFeedback(
-              lang === 'zh' ? '加载系统优化项' : 'Load optimization controls', optimizer.error, optimizer.reload,
-            ) : (
-              <OptimizationView
-                lang={lang}
-                groups={optGroups}
-                onGroupsUpdated={(next) => {
-                  setOptGroups(next);
-                  void refreshSnapshots();
-                }}
-                onSnapshotCreated={(snap) => setSnapshots((prev) => prev && [snap, ...prev.filter((item) => item.id !== snap.id)])}
-                onJumpToSnapshots={() => navigate('snapshots')}
-              />
-            ) : tab === 'snapshots' && (snapshots === null ? snapshotFeedback(snapshotList.error) : (
-              <SnapshotView
-                lang={lang}
-                snapshots={snapshots}
-                onRefresh={refreshSnapshots}
-                onGroupsUpdated={setOptGroups}
-              />
-            ))}
-          </Suspense>
-          </div>
-        </section>
-      </main>
-    </div>
+          )}
+          {visitedTabs.has('appx') && (
+            <div hidden={tab !== 'appx'} style={{ height: '100%' }}>
+              <AppxView lang={lang} visible={tab === 'appx'} requestedPanel={requestedPanel} />
+            </div>
+          )}
+          {tab === 'cleanup' ? (cleanupEntries === null ? cleanupFeedback(cleanup.error) : null
+          ) : tab === 'diskmap' ? null : tab === 'drivers' ? (
+            <DriverView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
+          ) : tab === 'startup' ? (
+            <StartupView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
+          ) : tab === 'optimize' ? optGroups === null ? resourceFeedback(
+            lang === 'zh' ? '加载系统优化项' : 'Load optimization controls', optimizer.error, optimizer.reload,
+          ) : (
+            <OptimizationView
+              lang={lang}
+              groups={optGroups}
+              onGroupsUpdated={(next) => {
+                setOptGroups(next);
+                void refreshSnapshots();
+              }}
+              onSnapshotCreated={(snap) => setSnapshots((prev) => prev && [snap, ...prev.filter((item) => item.id !== snap.id)])}
+              onJumpToSnapshots={() => navigate('snapshots')}
+            />
+          ) : tab === 'snapshots' && (snapshots === null ? snapshotFeedback(snapshotList.error) : (
+            <SnapshotView
+              lang={lang}
+              snapshots={snapshots}
+              onOpenOptimizer={() => navigate('optimize')}
+              onRefresh={refreshSnapshots}
+              onGroupsUpdated={setOptGroups}
+            />
+          ))}
+        </Suspense>
+      </div>
+    </Workspace>
   );
 };
 
@@ -674,6 +370,12 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 }
 
 export default function App() {
+  const [size, setSize] = useState<TextSize>(() =>
+    textSizes.find((s) => s === storedPreference('dismnext-text-size')) ?? 'normal');
+  const resize = (next: TextSize) => {
+    savePreference('dismnext-text-size', next);
+    setSize(next);
+  };
   const [theme, setTheme] = useState<'dark' | 'light' | null>(() => {
     const saved = storedPreference(THEME_KEY);
     return saved === 'dark' || saved === 'light' ? saved : null;
@@ -686,16 +388,17 @@ export default function App() {
     return () => query.removeEventListener('change', onChange);
   }, []);
   const dark = theme === null ? systemDark : theme === 'dark';
+  const palette = useMemo(() => appTheme(dark, size), [dark, size]);
   const toggleTheme = () => {
     const next = dark ? 'light' : 'dark';
     savePreference(THEME_KEY, next);
     setTheme(next);
   };
   return (
-    <FluentProvider theme={dark ? webDarkTheme : webLightTheme}>
+    <FluentProvider theme={palette} style={{ colorScheme: dark ? 'dark' : 'light' }}>
       <AppErrorBoundary>
         <MaintenanceProvider>
-          <AppShell dark={dark} onToggleTheme={toggleTheme} />
+          <AppShell dark={dark} onToggleTheme={toggleTheme} size={size} onSize={resize} />
         </MaintenanceProvider>
       </AppErrorBoundary>
     </FluentProvider>

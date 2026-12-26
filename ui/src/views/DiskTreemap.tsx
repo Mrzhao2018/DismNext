@@ -14,14 +14,7 @@ export interface PaintedLeaf {
 }
 
 const DIR_FALLBACK_COLORS = [
-  '#2E74B5',
-  '#388E3C',
-  '#C85A32',
-  '#7E57C2',
-  '#00838F',
-  '#AD1457',
-  '#D84315',
-  '#455A64',
+  '#6358d9', '#3989bd', '#20877e', '#9372d5', '#d67c49', '#516daf', '#b75785', '#62768e',
 ];
 
 export function adjustHexColor(hex: string, factor: number): string {
@@ -109,6 +102,7 @@ type TreemapHover = ReturnType<typeof createTreemapHover>;
 interface TreemapCanvasProps {
   className: string;
   root: DiskTreeNode | null;
+  lang: Lang;
   activeExt: string | null;
   selectedPath: string | null;
   extColorMap: Map<string, string>;
@@ -119,7 +113,7 @@ interface TreemapCanvasProps {
 }
 
 export function TreemapCanvas({
-  className, root: zoomRootNode, activeExt, selectedPath, extColorMap, visible, hover, onSelect, onZoom,
+  className, lang, root: zoomRootNode, activeExt, selectedPath, extColorMap, visible, hover, onSelect, onZoom,
 }: TreemapCanvasProps) {
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -173,15 +167,14 @@ export function TreemapCanvas({
     if (!ctx) return;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#14171c';
-    ctx.fillRect(0, 0, canvasSize.w, canvasSize.h);
+    ctx.clearRect(0, 0, canvasSize.w, canvasSize.h);
 
     for (const leaf of paintedLeaves) {
       if (leaf.w < 1 || leaf.h < 1) continue;
       const isExtDimmed =
         activeExt !== null && (leaf.node.is_dir ? true : leaf.node.ext !== activeExt);
       const isSelected =
-        selectedPath !== null &&
+        selectedPath !== null && selectedPath !== zoomRootNode?.path &&
         (leaf.node.path === selectedPath || leaf.ancestorPaths.includes(selectedPath));
 
       ctx.save();
@@ -189,61 +182,52 @@ export function TreemapCanvas({
         ctx.globalAlpha = 0.18;
       }
 
-      if (leaf.w >= 4 && leaf.h >= 4) {
-        const grad = ctx.createLinearGradient(leaf.x, leaf.y, leaf.x + leaf.w, leaf.y + leaf.h);
-        grad.addColorStop(0, adjustHexColor(leaf.color, 0.36));
-        grad.addColorStop(0.32, leaf.color);
-        grad.addColorStop(1, adjustHexColor(leaf.color, -0.45));
+      // Let the themed card show through the gutters. Only larger leaves
+      // need a gradient and text, which keeps dense maps inexpensive to draw.
+      const inset = Math.min(leaf.w, leaf.h) >= 6 ? 0.6 : 0;
+      const x = leaf.x + inset;
+      const y = leaf.y + inset;
+      const w = leaf.w - 2 * inset;
+      const h = leaf.h - 2 * inset;
+      if (Math.min(w, h) >= 12) {
+        const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+        grad.addColorStop(0, adjustHexColor(leaf.color, -0.12));
+        grad.addColorStop(1, adjustHexColor(leaf.color, 0.16));
         ctx.fillStyle = grad;
-        ctx.fillRect(leaf.x, leaf.y, leaf.w, leaf.h);
-
-        // Specular top-left bevel & dark bottom-right seam for crisp 3D cushion effect
-        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(leaf.x + 0.5, leaf.y + leaf.h - 0.5);
-        ctx.lineTo(leaf.x + 0.5, leaf.y + 0.5);
-        ctx.lineTo(leaf.x + leaf.w - 0.5, leaf.y + 0.5);
-        ctx.stroke();
-
-        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-        ctx.beginPath();
-        ctx.moveTo(leaf.x + leaf.w - 0.5, leaf.y + 0.5);
-        ctx.lineTo(leaf.x + leaf.w - 0.5, leaf.y + leaf.h - 0.5);
-        ctx.lineTo(leaf.x + 0.5, leaf.y + leaf.h - 0.5);
-        ctx.stroke();
+        ctx.roundRect(x, y, w, h, 3);
+        ctx.fill();
       } else {
         ctx.fillStyle = leaf.color;
-        ctx.fillRect(leaf.x, leaf.y, leaf.w, leaf.h);
+        ctx.fillRect(x, y, w, h);
       }
 
-      if (isSelected) {
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(leaf.x + 1, leaf.y + 1, Math.max(1, leaf.w - 2), Math.max(1, leaf.h - 2));
+      if (isSelected && !isExtDimmed && w > 5 && h > 5) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
       }
 
-      if (leaf.w >= 58 && leaf.h >= 20 && !isExtDimmed) {
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        ctx.font = '11px "Segoe UI", "Microsoft YaHei UI", sans-serif';
-        ctx.shadowColor = 'rgba(0,0,0,0.75)';
-        ctx.shadowBlur = 2;
-        const label = leaf.node.is_aggregate
-          ? `+${leaf.node.aggregate_count}`
-          : leaf.node.name;
-        ctx.save();
+      if (w >= 68 && h >= 24 && !isExtDimmed) {
         ctx.beginPath();
-        ctx.rect(leaf.x + 3, leaf.y + 2, leaf.w - 6, leaf.h - 4);
+        ctx.rect(x + 6, y + 2, w - 12, h - 4);
         ctx.clip();
-        ctx.fillText(label, leaf.x + 4, leaf.y + 13);
-        ctx.restore();
+        const label = leaf.node.is_aggregate ? '+' + leaf.node.aggregate_count : leaf.node.name;
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 13px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+        ctx.shadowColor = 'rgba(0,0,0,0.6)';
+        ctx.shadowBlur = 3;
+        ctx.fillText(label, x + 7, y + 17);
+        if (h >= 46 && w >= 90) {
+          ctx.font = '13px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+          ctx.fillText(formatBytes(leaf.node.size_bytes), x + 7, y + 35);
+        }
       }
 
       ctx.restore();
     }
 
-  }, [paintedLeaves, canvasSize, activeExt, selectedPath]);
+  }, [paintedLeaves, canvasSize, activeExt, selectedPath, zoomRootNode]);
 
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -312,12 +296,17 @@ export function TreemapCanvas({
     <div ref={canvasWrapRef} className={className}>
       <canvas
         ref={canvasRef}
+        aria-label={lang === 'zh' ? '目录占用树图' : 'Disk usage treemap'}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }}
         onPointerMove={movePointer}
         onPointerLeave={clearHover}
         onClick={(event) => select(event, onSelect)}
         onDoubleClick={(event) => select(event, onZoom)}
       />
+      {!paintedLeaves.length && <div style={{
+        position: 'absolute', inset: 0, display: 'grid', placeItems: 'center',
+        color: tokens.colorNeutralForeground3, pointerEvents: 'none',
+      }}>{lang === 'zh' ? '没有可显示的空间占用' : 'No disk usage to display'}</div>}
       <canvas
         ref={overlayRef}
         aria-hidden="true"
@@ -342,16 +331,16 @@ export function TreemapReadout({ hover, selectedNode, logicalSizeLabel, extDescM
           <Text
             size={200}
             truncate
-            style={{ fontFamily: 'Consolas, monospace', color: tokens.colorNeutralForeground1 }}
+            style={{ minWidth: 0, fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground1 }}
             title={activeDisplayNode.path}
           >
             {activeDisplayNode.path}
           </Text>
-          <Badge size="small" appearance="tint" color="brand">
+          <Badge appearance="tint" color="brand" style={{ flexShrink: 0 }}>
             {logicalSizeLabel} · {formatBytes(activeDisplayNode.size_bytes)}
           </Badge>
           {activeDisplayNode.ext && extDescMap.get(activeDisplayNode.ext) && (
-            <Text size={100} truncate style={{ color: tokens.colorNeutralForeground3 }}>
+            <Text size={200} truncate style={{ color: tokens.colorNeutralForeground3, minWidth: 0, maxWidth: "35%" }}>
               {extDescMap.get(activeDisplayNode.ext)}
             </Text>
           )}

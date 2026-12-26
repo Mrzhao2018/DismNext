@@ -3,7 +3,8 @@ import {
   isRecommendedRule, measureSystemDiskChange, scopeForRule, scopeSelection,
 } from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
-import { PackageInventoryButton } from './PackageInventoryButton';
+import { CleanupOverview } from './CleanupOverview';
+import { CleanupDetails } from './CleanupDetails';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -19,19 +20,23 @@ import {
   MessageBar,
   MessageBarBody,
   MessageBarTitle,
+  Select,
   Spinner,
   Tab,
   TabList,
   Text,
   Tooltip,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components';
 import {
   Add20Regular,
   Apps20Regular,
+  ArrowLeft20Regular,
   Broom24Regular,
   CheckmarkCircle16Regular,
+  ChevronRight16Regular,
   Code20Regular,
   Delete24Regular,
   LockClosed16Regular,
@@ -75,293 +80,83 @@ interface Props {
 
 const useStyles = makeStyles({
   root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    gap: '12px',
-    overflowY: 'auto',
-  },
-  toolbar: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '10px',
-    padding: '12px 16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  toolbarLeft: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    flexWrap: 'wrap',
-  },
-  toolbarRight: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    flexWrap: 'wrap',
-  },
-  pills: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    flexWrap: 'wrap',
+    display: 'flex', flexDirection: 'column', height: '100%', gap: '12px', minWidth: 0,
+    overflowY: 'auto', fontVariantNumeric: 'tabular-nums',
   },
   scope: {
-    display: 'flex',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    columnGap: '16px',
-    rowGap: '4px',
+    display: 'flex', gap: '8px 16px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
   },
-  scopeInfo: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
-    color: tokens.colorNeutralForeground2,
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: tokens.lineHeightBase200,
+  line: { display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', minWidth: 0 },
+  stack: { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 },
+  muted: { color: tokens.colorNeutralForeground2 },
+  faint: { color: tokens.colorNeutralForeground3 },
+  accented: { color: tokens.colorBrandForeground1 },
+  destructive: {
+    ':enabled': { backgroundColor: '#b42332', color: '#fff' },
+    ':enabled:hover': { backgroundColor: '#981e2b', color: '#fff' },
+    ':enabled:active': { backgroundColor: '#821923', color: '#fff' },
   },
-  empty: {
-    padding: '16px',
-    color: tokens.colorNeutralForeground3,
-  },
+  empty: { padding: '16px 10px', color: tokens.colorNeutralForeground3 },
   split: {
-    display: 'grid',
-    gridTemplateColumns: 'minmax(0, 1fr) minmax(300px, 420px)',
-    gap: '12px',
-    flex: 1,
-    minHeight: '230px',
-    '@media (max-width: 1050px)': { gridTemplateColumns: 'minmax(0, 1fr) 42%' },
-    '@media (max-width: 800px)': {
-      gridTemplateColumns: 'minmax(0, 1fr)',
-      gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
-      minHeight: '510px',
-    },
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1.46fr) minmax(302px, 1fr)',
+    gap: '12px', flex: '1 0 250px', minHeight: 0,
+    '@media (max-width: 960px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
   },
-  listCard: {
-    display: 'flex',
-    flexDirection: 'column',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    overflow: 'hidden',
-    minHeight: 0,
+  card: {
+    display: 'flex', flexDirection: 'column', backgroundColor: tokens.colorNeutralBackground1,
+    borderRadius: tokens.borderRadiusLarge, minWidth: 0, minHeight: 0, overflowX: 'hidden', overflowY: 'hidden',
   },
-  listScroll: {
-    flex: 1,
-    overflowY: 'auto',
-    padding: '8px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '4px',
+  compactHidden: { '@media (max-width: 960px)': { display: 'none' } },
+  compactToggle: { '@media (min-width: 961px)': { display: 'none' } },
+  filters: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px',
+    padding: '14px 14px 10px', borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
   },
+  filterTabs: { display: 'flex', width: '100%', flexWrap: 'wrap', gap: '4px', alignItems: 'center' },
+  listScroll: { flex: 1, overflowY: 'auto', padding: '4px 8px 8px' },
   row: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '10px',
-    padding: '8px 12px',
-    borderRadius: tokens.borderRadiusMedium,
-    cursor: 'pointer',
-    border: '1px solid transparent',
-    ':hover': {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
-    },
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', minWidth: 0,
+    paddingLeft: '4px', borderRadius: tokens.borderRadiusMedium,
+    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
   },
-  rowActive: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
-    border: `1px solid ${tokens.colorBrandStroke1}`,
+  rowActive: { backgroundColor: tokens.colorBrandBackground2 },
+  rowButton: {
+    display: 'flex', alignItems: 'center', gap: '10px',
+    padding: '9px 8px 9px 4px', minWidth: 0, flex: 1, border: 'none', backgroundColor: 'transparent',
+    color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', borderRadius: tokens.borderRadiusMedium,
   },
-  rowMain: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    minWidth: 0,
-    flex: 1,
+  rowBody: { display: 'flex', flexDirection: 'column', gap: '2px', flex: 1, minWidth: 0 },
+  rowInfo: {
+    display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, color: tokens.colorNeutralForeground3,
   },
-  rowTitleWrap: {
-    display: 'flex',
-    flexDirection: 'column',
-    minWidth: 0,
-    flex: 1,
+  rowEnd: {
+    display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, color: tokens.colorNeutralForeground3,
   },
-  rowTitleLine: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    flexWrap: 'wrap',
+  drawer: { overflowY: 'auto', overflowWrap: 'anywhere' },
+  drawerBody: {
+    display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px 18px', minWidth: 0,
   },
-  rowMetrics: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    flexShrink: 0,
+  section: {
+    display: 'flex', flexDirection: 'column', gap: '8px',
+    borderTop: '1px solid ' + tokens.colorNeutralStroke2, paddingTop: '12px',
   },
-  drawer: {
-    display: 'flex',
-    flexDirection: 'column',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    padding: '14px',
-    gap: '10px',
-    minHeight: 0,
-    overflowY: 'auto',
+  back: {
+    position: 'sticky', top: 0, zIndex: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'center',
+    gap: '6px', padding: '10px 12px', backgroundColor: tokens.colorNeutralBackground1,
+    borderBottom: '1px solid ' + tokens.colorNeutralStroke2,
   },
-  fileList: {
-    flex: 1,
-    minHeight: '96px',
-    overflowY: 'auto',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    paddingRight: '4px',
+  fileRow: { display: 'flex', flexDirection: 'column', gap: '5px', padding: '6px 0' },
+  path: {
+    color: tokens.colorNeutralForeground2, fontFamily: 'Consolas, monospace',
+    userSelect: 'text', overflowWrap: 'anywhere', display: 'block', marginTop: '4px',
   },
-  fileRow: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '3px',
-    padding: '8px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
-  reviewList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-    maxHeight: '52vh',
-    overflowY: 'auto',
-    marginTop: '10px',
-    paddingRight: '4px',
-  },
-  reviewMetrics: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    columnGap: '12px',
-    rowGap: '4px',
-  },
-  reviewErrors: {
-    margin: 0,
-    paddingLeft: '20px',
-    overflowWrap: 'anywhere',
-    color: tokens.colorPaletteRedForeground1,
-  },
+  fileSummary: { cursor: 'pointer', overflowWrap: 'anywhere' },
   footer: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '10px',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '10px 16px',
-    borderRadius: tokens.borderRadiusLarge,
-    backgroundColor: tokens.colorNeutralBackground2,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    padding: '12px 16px', borderRadius: tokens.borderRadiusLarge,
+    backgroundColor: tokens.colorNeutralBackground1,
   },
 });
-
-const CleanupDetails: React.FC<{
-  lang: Lang;
-  report: CleanupExecutionReport;
-  confirming?: boolean;
-}> = ({ lang, report, confirming = false }) => {
-  const styles = useStyles();
-  const zh = lang === 'zh';
-  const labels = report.dry_run
-    ? {
-        permanent_delete: zh ? '将永久删除' : 'Permanently delete',
-        recycle: zh ? '将移入回收站' : 'Move to Recycle Bin',
-        remove_driver: zh ? '将卸载驱动包' : 'Remove driver packages',
-      }
-    : {
-        permanent_delete: zh ? '已永久删除' : 'Permanently deleted',
-        recycle: zh ? '已移入回收站' : 'Moved to Recycle Bin',
-        remove_driver: zh ? '已卸载驱动包' : 'Driver packages removed',
-      };
-  const actionKinds = ['permanent_delete', 'recycle', 'remove_driver'] as const;
-
-  return (
-    <div className={styles.reviewList}>
-      {report.outcomes.map((outcome) => (
-        <div key={outcome.id} className={styles.fileRow}>
-          <div className={styles.rowTitleLine}>
-            <Text weight="semibold">{pickText(outcome.name, lang)}</Text>
-            {confirming && outcome.level !== null && outcome.level <= 1 && (
-              <Badge size="small" appearance="tint" color={outcome.level === 0 ? 'danger' : 'warning'}>
-                {outcome.level === 0
-                  ? (zh ? '高风险' : 'High risk')
-                  : (zh ? '谨慎' : 'Caution')}
-              </Badge>
-            )}
-          </div>
-          {confirming && outcome.description && (
-            <Text size={200}>{pickText(outcome.description, lang)}</Text>
-          )}
-          {confirming && outcome.warning && (
-            <Text size={200} style={{ color: tokens.colorPaletteDarkOrangeForeground1 }}>
-              {pickText(outcome.warning, lang)}
-            </Text>
-          )}
-          <div className={styles.reviewMetrics}>
-            {actionKinds.map((kind) => {
-              const totals = outcome.actions[kind];
-              return totals.count > 0 && (
-                <Text key={kind} size={200}>
-                  {labels[kind]} {totals.count} · {formatBytes(totals.bytes)}
-                </Text>
-              );
-            })}
-            {outcome.skipped_locked_files > 0 && (
-              <Text size={200}>{zh ? '跳过（占用）' : 'Skipped (locked)'} {outcome.skipped_locked_files}</Text>
-            )}
-            {outcome.skipped_protected_files > 0 && (
-              <Text size={200}>{zh ? '跳过（受保护）' : 'Skipped (protected)'} {outcome.skipped_protected_files}</Text>
-            )}
-            {!!outcome.review?.directories && (
-              <Text size={200}>
-                {report.dry_run
-                  ? (zh ? '待检查是否为空的目录' : 'Directories to check for emptiness')
-                  : (zh ? '已移除空目录' : 'Empty directories removed')} {outcome.review.directories}
-              </Text>
-            )}
-            {!!outcome.review?.skipped_changed && (
-              <Text size={200}>{zh ? '跳过（已变更）' : 'Skipped (changed)'} {outcome.review.skipped_changed}</Text>
-            )}
-            {!!outcome.review?.skipped_missing && (
-              <Text size={200}>{zh ? '跳过（已不在原路径）' : 'Skipped (missing)'} {outcome.review.skipped_missing}</Text>
-            )}
-            {outcome.failed_files > 0 && (
-              <Text size={200} weight="semibold">
-                {zh ? '失败' : 'Failed'} {outcome.failed_files}
-              </Text>
-            )}
-            {outcome.deleted_files === 0 && outcome.skipped_locked_files === 0
-              && outcome.skipped_protected_files === 0 && outcome.failed_files === 0
-              && !outcome.review?.directories && !outcome.review?.skipped_changed && !outcome.review?.skipped_missing && (
-              <Text size={200}>{zh ? '无待处理目标' : 'No targets assigned to this rule'}</Text>
-            )}
-          </div>
-          {outcome.errors.length > 0 && (
-            <ul className={styles.reviewErrors}>
-              {outcome.errors.map((error, index) => <li key={index}><Text size={200}>{error}</Text></li>)}
-              {outcome.failed_files > outcome.errors.length && (
-                <li><Text size={200}>
-                  {zh
-                    ? `还有 ${outcome.failed_files - outcome.errors.length} 项失败未展开`
-                    : `${outcome.failed_files - outcome.errors.length} more failures`}
-                </Text></li>
-              )}
-            </ul>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-};
 
 // Switching scopes resets previews, search, dialogs and requests. Checkbox
 // choices are stored separately and tied to the scan for each manual scope.
@@ -411,6 +206,8 @@ const CleanupWorkspace: React.FC<Props & {
   const [search, setSearch] = useState('');
   const deferredSearch = React.useDeferredValue(search);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
+  const [listFilter, setListFilter] = useState<'all' | 'matches' | 'recommended' | 'selected'>('all');
+  const [compactOverview, setCompactOverview] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customRoot, setCustomRoot] = useState('');
@@ -421,9 +218,7 @@ const CleanupWorkspace: React.FC<Props & {
   const [customSaving, setCustomSaving] = useState(false);
   const [customPreview, setCustomPreview] = useState<CleanupScanResult | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(
-    entries.length > 0 ? entries[0].rule.id : null
-  );
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<CleanupScanResult | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewRequest = useRef<AbortController | null>(null);
@@ -457,8 +252,7 @@ const CleanupWorkspace: React.FC<Props & {
     selectionRevision.current += 1;
     setPreviewItem(null);
     setPreviewLoading(false);
-    setActiveId((id) => entries.some((entry) => entry.rule.id === id)
-      ? id : entries[0]?.rule.id ?? null);
+    setActiveId((id) => entries.some((entry) => entry.rule.id === id) ? id : null);
     return () => previewRequest.current?.abort();
   }, [entries]);
 
@@ -471,38 +265,49 @@ const CleanupWorkspace: React.FC<Props & {
     return Array.from(map.entries());
   }, [entries, lang]);
 
+  const matches = useMemo(() => entries.filter((entry) =>
+    entry.scanned && entry.rule.cleanable_count > 0 && !entry.rule.is_system_task), [entries]);
+  const selectedEntries = useMemo(
+    () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, scope, summary)),
+    [entries, selectedIds, scope, summary]
+  );
+  const recommended = useMemo(() => entries.filter((e) => isRecommendedRule(e.rule)), [entries]);
   const filtered = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    return entries.filter((e) => {
+    const source = listFilter === 'selected' ? selectedEntries
+      : listFilter === 'recommended' ? recommended
+      : listFilter === 'matches' && summary ? matches : entries;
+    const result = source.filter((e) => {
       if (groupFilter !== 'ALL' && e.rule.group.zh !== groupFilter) return false;
       if (!q) return true;
       return (
+        e.rule.id.toLowerCase().includes(q) ||
         e.rule.name.zh.toLowerCase().includes(q) ||
         e.rule.name.en.toLowerCase().includes(q) ||
         e.rule.description.zh.toLowerCase().includes(q) ||
         e.rule.description.en.toLowerCase().includes(q)
       );
     });
-  }, [entries, groupFilter, deferredSearch]);
+    return summary ? result.sort((a, b) => b.rule.cleanable_bytes - a.rule.cleanable_bytes)
+      : result.sort((a, b) => Number(isRecommendedRule(b.rule)) - Number(isRecommendedRule(a.rule)));
+  }, [entries, groupFilter, deferredSearch, selectedEntries, recommended, matches, listFilter, summary]);
 
   const activeEntry = useMemo(() => {
     if (previewItem && previewItem.id === activeId) return previewItem;
     return entries.find((e) => e.rule.id === activeId)?.rule || null;
   }, [entries, activeId, previewItem]);
 
-  const selectedEntries = useMemo(
-    () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, scope, summary)),
-    [entries, selectedIds, scope, summary]
-  );
-
   const selectedBytes = useMemo(
     () => calculateSelectedBytes(selectedEntries, summary),
     [selectedEntries, summary]
   );
   const pendingScan = lang === 'zh' ? '待扫描' : 'Pending scan';
-  const totalScanLabel = summary ? formatBytes(summary.cleanable_bytes) : pendingScan;
-  const recommendedLabel = recommendedBytes === null ? pendingScan : formatBytes(recommendedBytes);
   const selectedLabel = selectedBytes === null ? pendingScan : formatBytes(selectedBytes);
+  const cautionCount = selectedEntries.filter((e) => e.rule.level === 1).length;
+  const highRiskCount = selectedEntries.filter((e) => e.rule.level === 0).length;
+  const activeRule = entries.find((e) => e.rule.id === activeId);
+  const activeSelected = activeRule && selectedEntries.includes(activeRule);
+  const hiddenSelection = selectedEntries.filter((e) => !filtered.includes(e)).length;
   const deltaLabel = change
     ? `${change.delta > 0 ? '+' : change.delta < 0 ? '−' : ''}${formatBytes(Math.abs(change.delta))}`
     : (lang === 'zh' ? '无法测量' : 'Unavailable');
@@ -511,29 +316,38 @@ const CleanupWorkspace: React.FC<Props & {
   const zh = lang === 'zh';
   const labels = {
     all: {
-      scan: zh ? '一键扫描垃圾' : 'Scan Space',
+      scan: zh ? '扫描全部规则' : 'Scan all rules',
       search: zh ? '搜索清理规则…' : 'Search cleanup rules…',
-      candidates: zh ? '全部候选' : 'All candidates',
       review: zh ? '核对本次清理' : 'Review Cleanup',
     },
     developer: {
       scan: zh ? '扫描开发缓存' : 'Scan developer caches',
       search: zh ? '搜索开发工具…' : 'Search tools…',
-      candidates: zh ? '开发缓存候选' : 'Developer cache candidates',
       review: zh ? '核对开发缓存清理' : 'Review developer cache cleanup',
     },
     apps: {
       scan: zh ? '扫描应用缓存与安装包' : 'Scan app caches and installers',
       search: zh ? '搜索应用…' : 'Search apps…',
-      candidates: zh ? '应用清理候选' : 'App cleanup candidates',
       review: zh ? '核对应用深度清理' : 'Review deep app cleanup',
     },
   }[scope];
   const pending = manual && !summary;
   const busy = scanning || cleanupPhase !== null;
-  const hits = manual && summary
-    ? entries.filter((entry) => canSelectRule(entry, scope, summary)).length
-    : 0;
+  const listOptions = [
+    { key: 'all', label: zh ? '全部' : 'All', count: entries.length, show: true },
+    { key: 'matches', label: zh ? '有候选' : 'Matched', count: matches.length, show: !!summary },
+    { key: 'recommended', label: zh ? '推荐' : 'Recommended', count: recommended.length, show: !manual },
+    { key: 'selected', label: zh ? '已选' : 'Selected', count: selectedEntries.length, show: true },
+  ] as const;
+  const compactDetails = !!activeEntry || compactOverview;
+  const dismissDetails = () => {
+    selectionRevision.current += 1;
+    previewRequest.current?.abort();
+    setPreviewItem(null);
+    setPreviewLoading(false);
+    setActiveId(null);
+    setCompactOverview(false);
+  };
 
   const toggleSelect = (id: string) => {
     const next = new Set(selectedIds);
@@ -586,7 +400,9 @@ const CleanupWorkspace: React.FC<Props & {
     // Reveal the associated rule without changing the user's checkbox selection.
     setSearch('');
     setGroupFilter('ALL');
-    if (deferredSearch || groupFilter !== 'ALL') return;
+    setListFilter('all');
+    setCompactOverview(false);
+    if (deferredSearch || groupFilter !== 'ALL' || listFilter !== 'all') return;
     const entry = entries.find(({ rule }) => rule.id === requestedRule);
     if (!entry && manual) {
       onScopeChange('all');
@@ -600,7 +416,7 @@ const CleanupWorkspace: React.FC<Props & {
     }
     onRuleOpened?.(null);
   }, [visible, requestedRule, deferredSearch, groupFilter, entries, handleSelectRow, lang, onRuleOpened,
-    manual, onScopeChange]);
+    manual, onScopeChange, listFilter]);
 
   const runCleanup = async (action: 'preview' | 'simulate' | 'execute') => {
     const ids = selectedEntries.map(({ rule }) => rule.id);
@@ -805,7 +621,7 @@ const CleanupWorkspace: React.FC<Props & {
   return (
     <div className={styles.root}>
       <div className={styles.scope}>
-        <TabList size="small" selectedValue={scope} style={{ flexWrap: 'wrap' }}
+        <TabList selectedValue={scope} style={{ flexWrap: 'wrap' }}
           aria-label={zh ? '清理范围' : 'Cleanup scope'}
           onTabSelect={(_, { value }) => {
             if (value === 'all' || value === 'developer' || value === 'apps') onScopeChange(value);
@@ -820,14 +636,10 @@ const CleanupWorkspace: React.FC<Props & {
             {zh ? '应用深度清理' : 'Deep app cleanup'}
           </Tab>
         </TabList>
-        {manual && (
-          <Text size={200} weight="semibold">
-            {pending
-              ? (zh ? '先扫描当前范围，再手动勾选。' : 'Scan this tab first, then select rules manually.')
-              : (zh ? `${hits} / ${entries.length} 条规则命中可清理文件`
-                : `${hits} of ${entries.length} rules matched eligible files`)}
-          </Text>
-        )}
+        <Button appearance="primary" disabled={busy} icon={scanning ? <Spinner size="tiny" /> : <Search20Regular />}
+          onClick={() => void onScan()}>
+          {scanning ? (zh ? '正在扫描…' : 'Scanning…') : labels.scan}
+        </Button>
       </div>
       {taskNotice && (
         <MessageBar intent="success">
@@ -860,200 +672,122 @@ const CleanupWorkspace: React.FC<Props & {
         </MessageBar>
       )}
 
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarLeft}>
-          <Button
-            appearance="primary"
-            icon={scanning ? <Spinner size="tiny" /> : <Broom24Regular />}
-            disabled={scanning || cleanupPhase !== null}
-            onClick={() => onScan()}
-          >
-            {scanning ? (zh ? '正在扫描…' : 'Scanning…') : labels.scan}
-          </Button>
-          {!manual && <>
-            <Button disabled={busy} size="small" onClick={() => applyPreset('recommended')}>
-              {lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'}
-            </Button>
-            <Button disabled={busy} size="small" onClick={() => applyPreset('standard')}>
-              {lang === 'zh' ? '标准清理 (L2+L3)' : 'Standard (L2+L3)'}
-            </Button>
-          </>}
-          <Button disabled={busy || selectedEntries.length === 0} size="small" appearance="subtle" onClick={() => applyPreset('none')}>
-            {lang === 'zh' ? '取消全选' : 'Clear'}
-          </Button>
-          {!manual && <Button
-            size="small"
-            appearance="outline"
-            icon={<Add20Regular />}
-            disabled={busy}
-            onClick={() => {
-              setCustomPreview(null);
-              setCustomError(null);
-              setCustomModalOpen(true);
-            }}
-          >
-            {lang === 'zh' ? '+ 自定义规则' : '+ Custom Rule'}
-          </Button>}
-        </div>
-        <div className={styles.toolbarRight}>
-          <Input
-            contentBefore={<Search20Regular />}
-            placeholder={labels.search}
-            value={search}
-            onChange={(_, d) => setSearch(d.value)}
-            style={{ width: 220 }}
-          />
-        </div>
-      </div>
-
-      {scope === 'apps' && (
-        <div className={styles.scope}>
-          <Text size={200} style={{ flex: '1 1 320px', color: tokens.colorNeutralForeground2 }}>
-            {zh
-              ? '仅清理至少 7 天未修改的应用缓存，以及至少 30 天未修改且版本低于已安装版本的 PowerToys 安装包。'
-              : 'Eligible app caches must be unchanged for 7 days. PowerToys installers must be unchanged for 30 days and older than the installed version.'}
-          </Text>
-          {visible && <PackageInventoryButton lang={lang} inventory={inventory} scanned={!!summary} />}
-        </div>
-      )}
-      {scope === 'developer' && (
-        <div className={styles.scopeInfo}>
-          <Text size={200}>
-            {zh
-              ? '仅处理至少 7 天未修改的已识别缓存。清理后可能需要重新下载依赖或编译，离线构建可能失败。'
-              : 'Only recognized caches unchanged for at least 7 days are eligible. Cleanup may require downloads or recompilation and can break offline builds.'}
-          </Text>
-          <details>
-            <summary style={{ cursor: 'pointer', color: tokens.colorBrandForeground1 }}>
-              {zh ? '保留哪些内容？如何清理 uv 和 pnpm 共享仓库？' : 'What stays? How do I prune uv and the pnpm store?'}
-            </summary>
-            <Text block size={200}>
-              {zh
-                ? '保留 node_modules、_npx、虚拟环境、工具链、uv 缓存和 pnpm 共享仓库。可按需在终端手动运行 '
-                : 'Keeps node_modules, _npx, virtual environments, toolchains, uv caches and the pnpm store. In a terminal you can run '}
-              <code>uv cache prune</code>{zh ? ' 或 ' : ' or '}<code>pnpm store prune</code>
-              {zh ? '。uv 清理可能移除集中存放的项目环境，后续需要重建。DismNext 不会自动执行这些命令。'
-                : '. uv may remove centrally stored project environments that will need to be rebuilt. DismNext does not run these commands.'}
-            </Text>
-          </details>
-        </div>
-      )}
-      {scope === 'all' && <div className={styles.pills}>
-        <Button
-          size="small"
-          appearance={groupFilter === 'ALL' ? 'primary' : 'outline'}
-          onClick={() => setGroupFilter('ALL')}
-        >
-          {lang === 'zh' ? `全部 (${entries.length})` : `All (${entries.length})`}
-        </Button>
-        {groups.map(([zhKey, label]) => (
-          <Button
-            key={zhKey}
-            size="small"
-            appearance={groupFilter === zhKey ? 'primary' : 'outline'}
-            onClick={() => setGroupFilter(zhKey)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>}
-
       <div className={styles.split}>
-        <div className={styles.listCard}>
-          <div className={styles.listScroll}>
-            {filtered.length === 0 && <Text className={styles.empty}>
-              {manual && entries.length === 0
-                ? (zh ? '当前范围没有适用的规则，可重新扫描。' : 'No rules apply in this tab. Try scanning again.')
-                : (zh ? '没有与当前筛选条件匹配的规则。' : 'No rules match the current filters.')}
-            </Text>}
+        <div className={mergeClasses(styles.card, compactDetails && styles.compactHidden)}>
+          <div className={styles.filters}>
+            <Input contentBefore={<Search20Regular />} aria-label={labels.search} placeholder={labels.search}
+              style={{ flex: '1 1 150px', minWidth: 0 }} value={search}
+              onChange={(_, d) => setSearch(d.value)} />
+            {!manual && <>
+              <Select aria-label={zh ? '按分类筛选' : 'Filter by category'} value={groupFilter}
+                style={{ maxWidth: '48%' }} onChange={(_, d) => setGroupFilter(d.value)}>
+                <option value="ALL">{zh ? '全部分类' : 'All categories'}</option>
+                {groups.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </Select>
+              <Tooltip content={zh ? '新建自定义规则' : 'Create custom rule'} relationship="label">
+                <Button disabled={busy} icon={<Add20Regular />} aria-label={zh ? '自定义规则' : 'Custom rule'}
+                  onClick={() => {
+                    setCustomPreview(null);
+                    setCustomError(null);
+                    setCustomModalOpen(true);
+                  }} />
+              </Tooltip>
+            </>}
+            <div className={styles.filterTabs} role="group" aria-label={zh ? '筛选规则' : 'Filter rules'}>
+              {listOptions.filter((option) => option.show).map(({ key, label, count }) => {
+                const chosen = (listFilter === 'matches' && !summary ? 'all' : listFilter) === key;
+                return (
+                  <Button size="small" key={key} aria-pressed={chosen} appearance="subtle"
+                    style={chosen ? { color: tokens.colorBrandForeground1, backgroundColor: tokens.colorBrandBackground2 } : undefined}
+                    onClick={() => setListFilter(key)}>{label} {count}</Button>
+                );
+              })}
+              <span className={styles.compactToggle} style={{ marginLeft: 'auto' }}>
+                <Button size="small" onClick={() => setCompactOverview(true)}>
+                  {zh ? (manual ? '清理概览' : '快速勾选') : (manual ? 'Overview' : 'Presets')}
+                </Button>
+              </span>
+              {pending && <Text className={styles.faint} size={200}>
+                {zh ? '扫描后手动勾选' : 'Scan to enable selection'}
+              </Text>}
+            </div>
+          </div>
+          <div className={styles.listScroll} key={listFilter + ':' + groupFilter + ':' + deferredSearch}>
+            {!filtered.length && (
+              <div className={styles.empty}>
+                <Text block>{manual && entries.length === 0
+                  ? (zh ? '当前范围没有适用的规则，可重新扫描。' : 'No applicable rules. Try scanning again.')
+                  : (zh ? '没有与当前筛选条件匹配的规则。' : 'No rules match the current filters.')}</Text>
+                {(listFilter !== 'all' || groupFilter !== 'ALL' || search) &&
+                  <Button size="small" appearance="subtle" onClick={() => {
+                    setListFilter('all');
+                    setGroupFilter('ALL');
+                    setSearch('');
+                  }}>{zh ? '清除筛选' : 'Clear filters'}</Button>}
+              </div>
+            )}
             {filtered.map((entry) => {
               const r = entry.rule;
               const selectable = canSelectRule(entry, scope, summary);
-              const isSelected = selectable && selectedIds.has(r.id);
-              const isActive = activeId === r.id;
+              const active = activeId === r.id;
+              const measured = entry.scanned && !pending;
+              const skipped = r.skipped_locked_count + r.skipped_protected_count;
+              const name = pickText(r.name, lang);
               return (
-                <div
-                  key={r.id}
-                  ref={r.id === requestedRule ? requestedRow : undefined}
-                  className={`${styles.row} ${isActive ? styles.rowActive : ''}`}
-                  onClick={() => handleSelectRow(entry)}
-                >
-                  <div className={styles.rowMain}>
-                    <Checkbox
-                      aria-label={pickText(r.name, lang)}
-                      checked={isSelected}
-                      disabled={busy || !selectable}
-                      onClick={(ev) => ev.stopPropagation()}
-                      onChange={() => toggleSelect(r.id)}
-                    />
-                    <div className={styles.rowTitleWrap}>
-                      <div className={styles.rowTitleLine}>
-                        <Text weight="semibold" truncate={!manual}>
-                          {pickText(r.name, lang)}
-                        </Text>
-                        {r.source === 'win11-modern' && (
-                          <Badge size="small" appearance="outline" color="brand">
-                            Win11
-                          </Badge>
-                        )}
-                        {r.source === 'custom' && (
-                          <Badge size="small" appearance="outline" color="informative">
-                            {lang === 'zh' ? '自定义' : 'Custom'}
-                          </Badge>
-                        )}
+                <div key={r.id} ref={r.id === requestedRule ? requestedRow : undefined}
+                  className={mergeClasses(styles.row, active && styles.rowActive)}>
+                  <Checkbox aria-label={name} disabled={busy || !selectable}
+                    checked={selectable && selectedIds.has(r.id)} onChange={() => toggleSelect(r.id)} />
+                  <button type="button" className={styles.rowButton} aria-pressed={active} title={name}
+                    onClick={() => void handleSelectRow(entry)}>
+                    <span className={styles.rowBody}>
+                      <Text weight="semibold" truncate wrap={false}>{name}</Text>
+                      <span className={styles.rowInfo}>
                         {levelBadge(r.level)}
-                        {r.is_system_task && (
-                          <Badge size="small" appearance="tint" color="subtle">
-                            {lang === 'zh' ? '系统任务' : 'System Task'}
-                          </Badge>
-                        )}
-                      </div>
-                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} truncate title={pickText(r.description, lang)}>
-                        {manual
-                          ? (!entry.scanned || pending ? pendingScan
-                            : (zh ? `${r.cleanable_count} 个可清理文件` : `${r.cleanable_count} eligible ${r.cleanable_count === 1 ? 'file' : 'files'}`))
-                          : `${pickText(r.group, lang)} · ${pickText(r.description, lang)}`}
-                      </Text>
-                    </div>
-                  </div>
-                  <div className={styles.rowMetrics}>
-                    {!pending && (r.skipped_locked_count > 0 || r.skipped_protected_count > 0) && (
-                      <Tooltip
-                        content={
-                          lang === 'zh'
-                            ? `已自动跳过：${r.skipped_locked_count} 个被占用，${r.skipped_protected_count} 个受保护`
-                            : `Auto-skipped: ${r.skipped_locked_count} locked, ${r.skipped_protected_count} protected`
-                        }
-                        relationship="label"
-                      >
-                        <Badge size="small" appearance="tint" color="warning">
-                          {r.skipped_locked_count + r.skipped_protected_count}
-                        </Badge>
-                      </Tooltip>
-                    )}
-                    <Text
-                      weight="semibold"
-                      style={{
-                        minWidth: 74,
-                        textAlign: 'right',
-                        color:
-                          r.cleanable_bytes > 0
-                            ? tokens.colorBrandForeground1
-                            : tokens.colorNeutralForeground3,
-                      }}
-                    >
-                      {entry.scanned && !pending ? formatBytes(r.cleanable_bytes) : '—'}
-                    </Text>
-                  </div>
+                        {r.source === 'custom' && <Badge size="small" appearance="outline" color="informative">
+                          {zh ? '自定义' : 'Custom'}
+                        </Badge>}
+                        <Text size={200} truncate wrap={false}>
+                          {r.is_system_task ? (zh ? '系统任务' : 'System task')
+                            : measured ? (zh ? r.cleanable_count.toLocaleString() + ' 个文件'
+                              : r.cleanable_count.toLocaleString() + (r.cleanable_count === 1 ? ' file' : ' files'))
+                            : pickText(r.group, lang)}
+                          {measured && skipped > 0 && (zh ? ' · 跳过 ' + skipped : ' · Skipped ' + skipped)}
+                        </Text>
+                      </span>
+                    </span>
+                    <span className={styles.rowEnd}>
+                      {measured && <Text weight="semibold" className={r.cleanable_bytes ? styles.accented : styles.faint}>
+                        {formatBytes(r.cleanable_bytes)}
+                      </Text>}
+                      <ChevronRight16Regular />
+                    </span>
+                  </button>
                 </div>
               );
             })}
           </div>
         </div>
 
-        <div className={styles.drawer}>
-          {activeEntry ? (
-            <>
+        <div className={mergeClasses(styles.card, styles.drawer, !compactDetails && styles.compactHidden)}
+          key={activeEntry?.id ?? 'overview'}>
+          {activeEntry ? <>
+            <div className={styles.back}>
+              <Button appearance="subtle" size="small" icon={<ArrowLeft20Regular />} onClick={dismissDetails}>
+                {zh ? '返回' : 'Back'}
+              </Button>
+              <Text size={200} className={styles.faint}>{activeEntry.id}</Text>
+              {activeEntry.source === 'win11-modern' && <Badge size="small" appearance="outline">Win11</Badge>}
+              {activeEntry.source === 'custom' && <Badge size="small" appearance="outline">{zh ? '自定义' : 'Custom'}</Badge>}
+              <span style={{ marginLeft: 'auto' }}>{levelBadge(activeEntry.level)}</span>
+              {activeRule && canSelectRule(activeRule, scope, summary) && (
+                <Button size="small" disabled={busy} aria-pressed={activeSelected}
+                  onClick={() => toggleSelect(activeEntry.id)}>
+                  {activeSelected ? (zh ? '取消勾选' : 'Deselect') : (zh ? '勾选此项' : 'Select rule')}
+                </Button>
+              )}
+            </div>
+            <div className={styles.drawerBody}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <Text size={400} weight="bold">
                   {pickText(activeEntry.name, lang)}
@@ -1067,8 +801,7 @@ const CleanupWorkspace: React.FC<Props & {
                         try {
                           const res = await api.deleteCustomRule(activeEntry.id);
                           onEntriesUpdated?.(res.items);
-                          setActiveId(res.items.length > 0 ? res.items[0].rule.id : null);
-                          setPreviewItem(null);
+                          dismissDetails();
                           setTaskNotice(
                             lang === 'zh'
                               ? `已删除自定义规则：${pickText(activeEntry.name, lang)}`
@@ -1082,7 +815,6 @@ const CleanupWorkspace: React.FC<Props & {
                       {lang === 'zh' ? '删除自定义规则' : 'Delete Custom Rule'}
                     </Button>
                   )}
-                  {levelBadge(activeEntry.level)}
                 </div>
               </div>
               <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>
@@ -1104,18 +836,8 @@ const CleanupWorkspace: React.FC<Props & {
               )}
 
               {!manual && activeEntry.system_task_proc && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px',
-                    padding: '10px',
-                    borderRadius: tokens.borderRadiusMedium,
-                    backgroundColor: tokens.colorNeutralBackground1,
-                    border: `1px solid ${tokens.colorBrandStroke2}`,
-                  }}
-                >
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div>
+                  <div className={styles.line}>
                     {activeEntry.system_task_proc === 'BuiltinComponentCleanup' && (
                       <Button
                         size="small"
@@ -1175,42 +897,25 @@ const CleanupWorkspace: React.FC<Props & {
               )}
 
               {pending && !previewItem && !previewLoading ? (
-                <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {zh ? '点击规则可单独预览。扫描当前范围后可手动勾选。' : 'Click a rule to preview it. Scan this tab to enable selection.'}
+                <Text size={200} className={styles.faint}>
+                  {zh ? '点击规则可单独预览。扫描当前范围后可手动勾选。' : 'Open a rule to preview it. Scan this tab to enable selection.'}
                 </Text>
-              ) : <>
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '8px',
-                  flexWrap: 'wrap',
-                  padding: '8px',
-                  borderRadius: tokens.borderRadiusMedium,
-                  backgroundColor: tokens.colorNeutralBackground1,
-                }}
-              >
-                <Badge appearance="tint" color="success">
-                  {lang === 'zh' ? '可清理' : 'Ready'}: {formatBytes(activeEntry.cleanable_bytes)} (
-                  {activeEntry.cleanable_count})
-                </Badge>
-                <Badge appearance="tint" color="warning">
-                  {lang === 'zh' ? '占用跳过' : 'Locked'}:{' '}
-                  {formatBytes(activeEntry.skipped_locked_bytes)} ({activeEntry.skipped_locked_count})
-                </Badge>
-                <Badge appearance="tint" color="danger">
-                  {lang === 'zh' ? '受保护' : 'Protected'}:{' '}
-                  {formatBytes(activeEntry.skipped_protected_bytes)} (
-                  {activeEntry.skipped_protected_count})
-                </Badge>
-              </div>
-
-              <Text size={200} weight="semibold">
-                {lang === 'zh'
-                  ? `Dry-Run 文件预览（最多展示前 100 个大文件）`
-                  : `Dry-Run File Preview (Top 100 largest files)`}
-              </Text>
-
-              <div className={styles.fileList}>
+              ) : (
+              <div className={styles.section}>
+                {!previewLoading && <div className={styles.line}>
+                  <Text size={200} weight="semibold" className={styles.accented}>
+                    {zh ? '可清理' : 'Eligible'} {formatBytes(activeEntry.cleanable_bytes)} ({activeEntry.cleanable_count})
+                  </Text>
+                  {activeEntry.skipped_locked_count > 0 && <Text size={200}>
+                    {zh ? '占用跳过' : 'Locked'} {formatBytes(activeEntry.skipped_locked_bytes)} ({activeEntry.skipped_locked_count})
+                  </Text>}
+                  {activeEntry.skipped_protected_count > 0 && <Text size={200}>
+                    {zh ? '受保护' : 'Protected'} {formatBytes(activeEntry.skipped_protected_bytes)} ({activeEntry.skipped_protected_count})
+                  </Text>}
+                </div>}
+                <Text weight="semibold">{zh ? '文件预览' : 'File preview'}
+                  <Text size={200} className={styles.faint}>{zh ? ' · 最大的 100 个文件' : ' · Top 100 by size'}</Text>
+                </Text>
                 {previewLoading ? (
                   <Spinner label={lang === 'zh' ? '正在分析文件权限与占用...' : 'Analyzing files...'} />
                 ) : activeEntry.preview_files.length === 0 ? (
@@ -1234,25 +939,21 @@ const CleanupWorkspace: React.FC<Props & {
                             <ShieldLock16Regular style={{ color: tokens.colorPaletteRedForeground1 }} />
                           )}
                           <Text size={200} weight="semibold">
-                            {f.status}
+                            {zh ? { Ready: '可清理', Locked: '占用', Protected: '受保护' }[f.status] : f.status}
                           </Text>
                         </div>
                         <Text size={200} weight="semibold">
                           {formatBytes(f.size_bytes)}
                         </Text>
                       </div>
-                      <Text
-                        size={100}
-                        style={{
-                          wordBreak: 'break-all',
-                          color: tokens.colorNeutralForeground2,
-                          fontFamily: 'Consolas, monospace',
-                        }}
-                      >
-                        {f.path}
-                      </Text>
+                      <details>
+                        <summary className={styles.fileSummary} title={f.path}>
+                          <Text size={200}>{f.path.split('\\').pop() || f.path}</Text>
+                        </summary>
+                        <Text size={200} className={styles.path}>{f.path}</Text>
+                      </details>
                       {f.reason && (
-                        <Text size={100} style={{ color: tokens.colorPaletteDarkOrangeForeground2 }}>
+                        <Text size={200} style={{ color: tokens.colorPaletteDarkOrangeForeground2 }}>
                           {f.reason}
                         </Text>
                       )}
@@ -1312,52 +1013,49 @@ const CleanupWorkspace: React.FC<Props & {
                   ))
                 )}
               </div>
-              </>}
-            </>
-          ) : (
-            <Text>{lang === 'zh' ? '点击左侧规则查看文件级预览' : 'Select a rule to preview'}</Text>
-          )}
+              )}
+            </div>
+          </> : <>
+            <div className={styles.compactToggle}>
+              <Button size="small" appearance="subtle" icon={<ArrowLeft20Regular />} onClick={dismissDetails}>
+                {zh ? '返回规则' : 'Back to rules'}
+              </Button>
+            </div>
+            <div className={styles.drawerBody}>
+              <CleanupOverview entries={entries} selected={selectedEntries} scope={scope} lang={lang}
+                summary={summary} recommendedBytes={recommendedBytes} busy={busy}
+                inventory={inventory} visible={visible} onPreset={applyPreset} />
+            </div>
+          </>}
         </div>
       </div>
 
       <div className={styles.footer}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <div className={styles.reviewMetrics}>
-            <Text>{labels.candidates} · {totalScanLabel}</Text>
-            {!manual && <Text>{zh ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>}
-            <Text weight="bold" style={{ color: tokens.colorBrandForeground1 }}>
-              {lang === 'zh'
-                ? `已勾选 ${selectedEntries.length} 项 · ${selectedLabel}`
-                : `${selectedEntries.length} selected · ${selectedLabel}`}
-            </Text>
+        <div className={styles.stack} role="status">
+          <div className={styles.line}>
+            <Text weight="semibold">{zh ? '已勾选 ' + selectedEntries.length + ' 条' : selectedEntries.length + ' selected'}</Text>
+            <Text weight="bold" size={400} className={styles.accented}>{selectedLabel}</Text>
+            {highRiskCount > 0 && <Badge appearance="tint" color="danger">
+              {zh ? '高风险' : 'High risk'} {highRiskCount}
+            </Badge>}
+            {cautionCount > 0 && <Badge appearance="tint" color="warning">
+              {zh ? '谨慎' : 'Caution'} {cautionCount}
+            </Badge>}
           </div>
-          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {manual
-              ? (zh ? '仅处理本页手动勾选的项目，同一目标只计一次。'
-                : 'Only items selected in this tab are included. Shared targets are counted once.')
-              : lang === 'zh'
-              ? '每组按各盘合计，同一目标只计一次。推荐项不含系统任务。'
-              : 'Each total counts targets once across drives. Recommendations exclude system tasks.'}
-          </Text>
+          {hiddenSelection > 0 && <Text size={200} className={styles.muted}>
+            {zh ? '当前筛选隐藏了 ' + hiddenSelection + ' 条已选规则' : hiddenSelection + ' selected rules hidden by filters'}
+          </Text>}
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <Button
-            disabled={scanning || cleanupPhase !== null || selectedEntries.length === 0}
-            onClick={() => void runCleanup('simulate')}
-          >
-            {cleanupPhase === 'simulate'
-              ? (lang === 'zh' ? '正在模拟…' : 'Simulating…')
-              : (lang === 'zh' ? '模拟清理 (Dry Run)' : 'Simulate (Dry Run)')}
+        <div className={styles.line}>
+          <Button appearance="subtle" size="small" disabled={busy || !selectedEntries.length} onClick={() => applyPreset('none')}>
+            {zh ? '清空选择' : 'Clear selection'}
           </Button>
-          <Button
-            appearance="primary"
-            icon={<Delete24Regular />}
-            disabled={scanning || cleanupPhase !== null || selectedEntries.length === 0}
-            onClick={() => void runCleanup('preview')}
-          >
-            {cleanupPhase === 'preview'
-              ? (lang === 'zh' ? '正在准备预览…' : 'Preparing review…')
-              : (lang === 'zh' ? '核对并清理选中项' : 'Review and Clean Selected')}
+          <Button disabled={busy || !selectedEntries.length} onClick={() => void runCleanup('simulate')}>
+            {cleanupPhase === 'simulate' ? (zh ? '正在模拟…' : 'Simulating…') : (zh ? '模拟清理' : 'Dry run')}
+          </Button>
+          <Button appearance={summary && selectedEntries.length ? 'primary' : 'outline'} icon={<Delete24Regular />}
+            disabled={busy || !selectedEntries.length} onClick={() => void runCleanup('preview')}>
+            {cleanupPhase === 'preview' ? (zh ? '正在准备…' : 'Preparing…') : (zh ? '核对清理' : 'Review cleanup')}
           </Button>
         </div>
       </div>
@@ -1374,21 +1072,7 @@ const CleanupWorkspace: React.FC<Props & {
               {labels.review}
             </DialogTitle>
             <DialogContent>
-              <Text>
-                {lang === 'zh'
-                  ? '仅处理本次核对时记录的目标。执行前会复核目标，已变更、移走或被占用的项目会跳过。计划有效期为 5 分钟。'
-                  : 'Only targets recorded for this review are eligible. Changed, missing, or locked targets are skipped. This plan expires after 5 minutes.'}
-              </Text>
-              {confirmation && (
-                <>
-                  <div style={{ marginTop: 8 }}>
-                    <Text weight="semibold">
-                      {lang === 'zh' ? '各盘预计处理' : 'Planned across drives'} · {formatBytes(confirmation.report.total_deleted_bytes)}
-                    </Text>
-                  </div>
-                  <CleanupDetails lang={lang} report={confirmation.report} confirming />
-                </>
-              )}
+              {confirmation && <CleanupDetails lang={lang} report={confirmation.report} confirming />}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" disabled={cleanupPhase !== null} onClick={dismissConfirmation}>
@@ -1396,6 +1080,8 @@ const CleanupWorkspace: React.FC<Props & {
               </Button>
               <Button
                 appearance="primary"
+                className={confirmation?.report.outcomes.some(({ actions }) => actions.permanent_delete.count || actions.remove_driver.count)
+                  ? styles.destructive : undefined}
                 disabled={scanning || cleanupPhase !== null}
                 icon={cleanupPhase === 'execute' ? <Spinner size="tiny" /> : undefined}
                 onClick={() => void runCleanup('execute')}
@@ -1420,24 +1106,19 @@ const CleanupWorkspace: React.FC<Props & {
             <DialogContent>
               {lastReport && (
                 <>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <Text weight="semibold">
-                      {lastReport.dry_run
-                        ? (lang === 'zh' ? '各盘预计处理' : 'Planned across drives')
-                        : (lang === 'zh' ? '各盘已处理' : 'Processed across drives')}
-                      {' · '}{formatBytes(lastReport.total_deleted_bytes)}
-                    </Text>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
                     {!lastReport.dry_run && (
                       <Text>
                         {lang === 'zh' ? '系统盘可用空间变化' : 'System drive free space change'} · {deltaLabel}
                         {change && ` (${change.root} ${formatBytes(change.before)} → ${formatBytes(change.after)})`}
                       </Text>
                     )}
-                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                      {lang === 'zh'
-                        ? '移入回收站的文件仍占用空间。其他磁盘读写也会影响执行前后测得的可用空间。'
-                        : 'Files in the Recycle Bin still take up space. Other disk activity can affect the free space measured before and after cleanup.'}
-                    </Text>
+                    {lastReport.outcomes.some((row) => row.actions.recycle.count > 0) && (
+                      <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                        {zh ? '回收站文件仍占用空间，其他读写也会影响实测变化。'
+                          : 'Files in the Recycle Bin still use space. Other disk activity can affect measured changes.'}
+                      </Text>
+                    )}
                   </div>
                   <CleanupDetails lang={lang} report={lastReport} />
                 </>
@@ -1534,7 +1215,7 @@ const CleanupWorkspace: React.FC<Props & {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Text size={200} weight="semibold">
-                    {lang === 'zh' ? '安全等级：' : 'Level:'}
+                    {lang === 'zh' ? '安全等级' : 'Level'}
                   </Text>
                   {[3, 2, 1].map((lv) => (
                     <Button
@@ -1543,7 +1224,7 @@ const CleanupWorkspace: React.FC<Props & {
                       appearance={customLevel === lv ? 'primary' : 'outline'}
                       onClick={() => setCustomLevel(lv)}
                     >
-                      {lv === 3 ? 'L3 推荐' : lv === 2 ? 'L2 标准' : 'L1 谨慎'}
+                      {lv === 3 ? (zh ? 'L3 推荐' : 'L3 Recommended') : lv === 2 ? (zh ? 'L2 标准' : 'L2 Standard') : (zh ? 'L1 谨慎' : 'L1 Caution')}
                     </Button>
                   ))}
                 </div>
