@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod cleaner;
 mod com;
 mod disk_allocation;
+pub mod disk_history;
 pub mod diskmap;
 mod display;
 pub mod drivers;

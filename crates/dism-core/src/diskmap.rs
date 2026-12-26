@@ -15,10 +15,13 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+mod capture;
 mod duplicates;
 mod orphans;
 mod protected;
 
+use capture::CapturePlan;
+pub use capture::{analyze_with_capture, DiskCapture};
 pub use duplicates::{
     find_duplicate_files, find_duplicate_files_with_progress, DuplicateFileEntry, DuplicateGroup,
     DuplicateScanReport,
@@ -97,6 +100,7 @@ struct ScanAccumulator {
     node: RawNode,
     exts: HashMap<String, (u64, usize)>,
     top_files: LargestFiles,
+    capture: DiskCapture,
 }
 
 #[derive(Default)]
@@ -289,8 +293,19 @@ pub fn analyze_path_with_options(
     measure_allocation: bool,
     progress: Option<&ScanProgress>,
 ) -> Result<DiskAnalysisReport> {
+    analyze_inner(root, max_depth, measure_allocation, progress, None).map(|(report, _)| report)
+}
+
+fn analyze_inner(
+    root: &Path,
+    max_depth: usize,
+    measure_allocation: bool,
+    progress: Option<&ScanProgress>,
+    capture: Option<&CapturePlan>,
+) -> Result<(DiskAnalysisReport, DiskCapture)> {
     check_scan(progress)?;
-    if !root.exists() {
+    // The capture path checks symlink metadata directly, without following a root link.
+    if capture.is_none() && !root.exists() {
         return Err(anyhow!("Path does not exist: {}", root.display()));
     }
     let started = Instant::now();
@@ -299,7 +314,7 @@ pub fn analyze_path_with_options(
 
     let allocation = measure_allocation.then(|| AllocationScan::for_path(root));
     let tracker = allocation.as_ref().and_then(|result| result.as_ref().ok());
-    let acc = scan_recursive(root, Some(depth_limit), progress, tracker)?;
+    let acc = scan_recursive(root, Some(depth_limit), progress, tracker, capture)?;
     if let Some(progress) = progress {
         progress.set_phase(ScanPhase::Finishing, None);
     }
@@ -349,7 +364,7 @@ pub fn analyze_path_with_options(
     }
 
     check_scan(progress)?;
-    Ok(DiskAnalysisReport {
+    let report = DiskAnalysisReport {
         root_path: root.to_string_lossy().into_owned(),
         scan_started_at,
         elapsed_ms: started.elapsed().as_millis() as u64,
@@ -363,7 +378,8 @@ pub fn analyze_path_with_options(
         tree,
         extensions,
         largest_files: acc.top_files.into_ranked_entries(),
-    })
+    };
+    Ok((report, acc.capture))
 }
 
 fn scan_recursive(
@@ -371,6 +387,7 @@ fn scan_recursive(
     visible_depth: Option<usize>,
     progress: Option<&ScanProgress>,
     allocation: Option<&AllocationScan>,
+    capture: Option<&CapturePlan>,
 ) -> Result<ScanAccumulator> {
     check_scan(progress)?;
     let (name, path_str) = if visible_depth.is_some() {
@@ -388,14 +405,35 @@ fn scan_recursive(
     };
     let child_depth = visible_depth.and_then(|depth| depth.checked_sub(1));
 
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
+    let capture_root = capture.is_some_and(|plan| plan.root == path);
+    let unreadable = |name, path_str, is_dir, error: std::io::Error| {
+        if capture_root {
+            return Err(anyhow!("Cannot read scan root {}: {error}", path.display()));
+        }
         if let Some(scan) = allocation {
             scan.record_unreadable();
         }
-        return Ok(empty_acc(name, path_str, false));
+        let mut acc = empty_acc(name, path_str, is_dir);
+        acc.capture.unreadable = usize::from(capture.is_some());
+        Ok(acc)
     };
 
-    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) => return unreadable(name, path_str, false, error),
+    };
+    let reparse = (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    if capture.is_some() && (reparse || !meta.is_dir()) {
+        if capture_root {
+            return Err(anyhow!(
+                "Scan root must be a directory without reparse points: {}",
+                path.display()
+            ));
+        }
+        // A queued directory was replaced between enumeration and descent.
+        return Ok(empty_acc(name, path_str, false));
+    }
+    if reparse {
         return Ok(empty_acc(name, path_str, meta.is_dir()));
     }
 
@@ -431,14 +469,13 @@ fn scan_recursive(
             },
             exts,
             top_files,
+            capture: DiskCapture::default(),
         });
     }
 
-    let Ok(rd) = std::fs::read_dir(path) else {
-        if let Some(scan) = allocation {
-            scan.record_unreadable();
-        }
-        return Ok(empty_acc(name, path_str, true));
+    let rd = match std::fs::read_dir(path) {
+        Ok(rd) => rd,
+        Err(error) => return unreadable(name, path_str, true, error),
     };
 
     let mut total_bytes = 0u64;
@@ -450,6 +487,7 @@ fn scan_recursive(
     let mut top_files = LargestFiles::default();
     let mut visible_cutoff = None;
     let mut sub_dirs: Vec<PathBuf> = Vec::new();
+    let mut records = DiskCapture::default();
 
     for entry in rd {
         check_scan(progress)?;
@@ -460,6 +498,7 @@ fn scan_recursive(
             if let Some(scan) = allocation {
                 scan.record_unreadable();
             }
+            records.unreadable += usize::from(capture.is_some());
             continue;
         };
         if (c_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
@@ -485,10 +524,18 @@ fn scan_recursive(
                 omitted_children.file_count += 1;
                 omitted_children.count += 1;
             }
-            if !(largest || visible || allocation.is_some()) {
+            let capture_file = capture.filter(|plan| size >= plan.min_size);
+            if !(largest || visible || allocation.is_some() || capture_file.is_some()) {
                 continue;
             }
             let child_path = entry.path();
+            if let Some(plan) = capture_file {
+                records.large_files.push((
+                    plan.relative(&child_path)?,
+                    size,
+                    c_meta.creation_time(),
+                ));
+            }
             let allocated_bytes =
                 allocation.and_then(|scan| scan.record_file(&child_path, c_meta.file_attributes()));
             if !(largest || visible) {
@@ -524,7 +571,10 @@ fn scan_recursive(
                 });
             }
         } else if c_meta.is_dir() {
-            sub_dirs.push(entry.path());
+            let path = entry.path();
+            if !capture.is_some_and(|plan| plan.excludes(&path)) {
+                sub_dirs.push(path);
+            }
         }
     }
 
@@ -533,12 +583,24 @@ fn scan_recursive(
         check_scan(progress)?;
         let child_accs = batch
             .par_iter()
-            .map(|path| scan_recursive(path, child_depth, progress, allocation))
+            .map(|path| {
+                scan_recursive(path, child_depth, progress, allocation, capture)
+                    .map(|acc| (path, acc))
+            })
             .collect::<Result<Vec<_>>>()?;
-        for c in child_accs {
+        for (child_path, c) in child_accs {
             total_bytes = total_bytes.saturating_add(c.node.size_bytes);
             total_files += c.node.file_count;
             total_dirs += c.node.dir_count + usize::from(c.node.is_dir);
+            if let Some(plan) = capture {
+                // A blocked subtree is unknown, not a measured empty folder.
+                if c.node.is_dir && (c.node.size_bytes > 0 || c.capture.unreadable == 0) {
+                    records
+                        .directories
+                        .push((plan.relative(child_path)?, c.node.size_bytes));
+                }
+                records.merge(c.capture);
+            }
             if child_depth.is_some() {
                 children.push(c.node);
                 if children.len() == MAX_CHILDREN_PER_NODE * 2 {
@@ -568,6 +630,7 @@ fn scan_recursive(
         },
         exts,
         top_files,
+        capture: records,
     })
 }
 
@@ -595,6 +658,7 @@ fn empty_acc(name: String, path: String, is_dir: bool) -> ScanAccumulator {
         },
         exts: HashMap::new(),
         top_files: LargestFiles::default(),
+        capture: DiskCapture::default(),
     }
 }
 

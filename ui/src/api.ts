@@ -412,6 +412,7 @@ export interface DiskPreset {
 
 export interface DiskAnalysisReport {
   root_path: string;
+  history_item?: DiskHistoryItem;
   scan_started_at: string;
   elapsed_ms: number;
   total_bytes: number;
@@ -421,6 +422,35 @@ export interface DiskAnalysisReport {
   tree: DiskTreeNode;
   extensions: ExtensionStat[];
   largest_files: LargeFileEntry[];
+}
+
+export interface DiskHistoryItem {
+  id: string;
+  root_id: string;
+  root_path: string;
+  recorded_at: string;
+  total_bytes: number;
+  total_files: number;
+  total_dirs: number;
+  unreadable: number;
+  is_admin: boolean;
+}
+
+export interface DiskChange {
+  path: string;
+  before_bytes: number | null;
+  after_bytes: number | null;
+  rule_id: string | null;
+  created_since?: boolean;
+}
+
+export interface DiskComparison {
+  before: DiskHistoryItem;
+  after: DiskHistoryItem;
+  directories: DiskChange[];
+  directory_changes: number;
+  large_files: DiskChange[];
+  large_file_changes: number;
 }
 
 export type DiskAllocation =
@@ -697,7 +727,7 @@ export interface ScanProgress {
 }
 
 export type ScanRequest =
-  | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean }
+  | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
   | { kind: 'cleanup_rules' }
   | { kind: 'recycle_review'; path: string; is_dir: boolean; scan_started_at: string }
@@ -882,6 +912,19 @@ export const api = {
       }
     ),
   getDiskPresets: () => reqJson<{ presets: DiskPreset[] }>('/api/diskmap/presets'),
+  listDiskHistory: () => reqJson<{ items: DiskHistoryItem[] }>('/api/diskmap/history', { cache: 'no-store' }),
+  compareDiskHistory: (beforeId: string, afterId: string) =>
+    reqJson<DiskComparison>('/api/diskmap/history/compare', {
+      method: 'POST', body: JSON.stringify({ before_id: beforeId, after_id: afterId }),
+    }),
+  diskHistoryTrend: (rootId: string, path: string) =>
+    reqJson<{ points: { id: string; bytes: number | null }[] }>('/api/diskmap/history/trend', {
+      method: 'POST', body: JSON.stringify({ root_id: rootId, path }),
+    }),
+  deleteDiskHistory: (id: string) =>
+    reqJson<{ ok: boolean }>('/api/diskmap/history/delete', {
+      method: 'POST', body: JSON.stringify({ id }),
+    }),
   startScan: (request: ScanRequest) => reqJson<{ id: number }>('/api/scans/start', {
     method: 'POST',
     body: JSON.stringify(request),

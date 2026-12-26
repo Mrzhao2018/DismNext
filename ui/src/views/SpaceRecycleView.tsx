@@ -49,6 +49,8 @@ import {
 
 interface Props {
   visible: boolean;
+  requestedRule?: string | null;
+  onRuleOpened?: (id: null) => void;
   lang: Lang;
   entries: CleanupRuleEntry[];
   summary: CleanupScanSummary | null;
@@ -333,6 +335,8 @@ const CleanupDetails: React.FC<{
 
 export const SpaceRecycleView: React.FC<Props> = ({
   visible,
+  requestedRule,
+  onRuleOpened,
   lang,
   entries,
   summary,
@@ -464,7 +468,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
     setSelectedIds(next);
   };
 
-  const handleSelectRow = async (entry: CleanupRuleEntry) => {
+  const handleSelectRow = React.useCallback(async (entry: CleanupRuleEntry) => {
     selectionRevision.current += 1;
     previewRequest.current?.abort();
     setPreviewItem(null);
@@ -486,7 +490,24 @@ export const SpaceRecycleView: React.FC<Props> = ({
         }
       }
     }
-  };
+  }, []);
+
+  const requestedRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!visible || !requestedRule) return;
+    // Reveal the associated rule without changing the user's checkbox selection.
+    setSearch('');
+    setGroupFilter('ALL');
+    if (deferredSearch || groupFilter !== 'ALL') return;
+    const entry = entries.find(({ rule }) => rule.id === requestedRule);
+    if (entry) {
+      requestedRow.current?.scrollIntoView({ block: 'nearest' });
+      void handleSelectRow(entry);
+    } else {
+      setErrorMsg(lang === 'zh' ? '关联的规则已不可用，请重新扫描。' : 'The related rule is no longer available. Scan again.');
+    }
+    onRuleOpened?.(null);
+  }, [visible, requestedRule, deferredSearch, groupFilter, entries, handleSelectRow, lang, onRuleOpened]);
 
   const runCleanup = async (action: 'preview' | 'simulate' | 'execute') => {
     const ids = selectedEntries.map(({ rule }) => rule.id);
@@ -798,6 +819,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
               return (
                 <div
                   key={r.id}
+                  ref={r.id === requestedRule ? requestedRow : undefined}
                   className={`${styles.row} ${isActive ? styles.rowActive : ''}`}
                   onClick={() => handleSelectRow(entry)}
                 >

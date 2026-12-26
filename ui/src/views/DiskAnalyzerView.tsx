@@ -1,4 +1,5 @@
 import { DuplicateResults } from './DuplicateResults';
+import { DiskHistoryDialog } from './DiskHistoryDialog';
 import { recyclePathKey, removeNodeFromTree, sameOrBelow } from '../diskAnalysis';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -31,6 +32,7 @@ import {
   Document16Regular,
   Folder16Regular,
   FolderOpen16Regular,
+  History16Regular,
   Search20Regular,
   ZoomIn16Regular,
   ZoomOut16Regular,
@@ -59,6 +61,7 @@ import { adjustHexColor, createTreemapHover, TreemapCanvas, TreemapReadout, type
 interface Props {
   visible: boolean;
   lang: Lang;
+  onOpenRule: (id: string) => void;
   onSystemUpdated?: (sys: SystemInfo) => void;
 }
 
@@ -292,10 +295,11 @@ const skipReasons = {
   unverifiable: { zh: '无法完整核对目标。', en: 'The target could not be completely verified.' },
 };
 
-export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdated }) => {
+export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdated, onOpenRule }) => {
   const styles = useStyles();
   const [presets, setPresets] = useState<DiskPreset[]>([]);
   const [targetPath, setTargetPath] = useState('');
+  const [history, setHistory] = useState<{ initialId?: string } | null>(null);
   const scan = useScanJob();
   const [report, setReport] = useState<DiskAnalysisReport | null>(null);
   const [measureAllocation, setMeasureAllocation] = useState(false);
@@ -344,7 +348,7 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
       .catch((e) => setErrorMsg(String(e)));
   }, []);
 
-  const runAnalyze = async (pathToScan: string) => {
+  const runAnalyze = async (pathToScan: string, saveHistory = false) => {
     const trimmed = pathToScan.trim();
     if (!trimmed || scan.active || recycling) return;
     setErrorMsg(null);
@@ -354,11 +358,13 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         path: trimmed,
         max_depth: 4,
         measure_allocation: measureAllocation,
+        save_history: saveHistory,
       });
       if (!res) return;
       setActiveExt(null);
       treemapHover.set(null);
       setReport(res);
+      if (res.history_item) setHistory({ initialId: res.history_item.id });
       setAllocationStale(false);
       setTargetPath(res.root_path);
       setExpandedPaths(new Set([res.tree.path]));
@@ -762,8 +768,20 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
             >
               {lang === 'zh' ? '开始分析' : 'Analyze'}
             </Button>
+            <Button
+              size="small"
+              disabled={Boolean(scan.active) || recycling || !targetPath.trim()}
+              onClick={() => void runAnalyze(targetPath, true)}
+              title={lang === 'zh' ? '在本机记录目录和大文件路径及逻辑大小，便于对比变化' : 'Save folder and large file paths and logical sizes locally for comparison'}
+            >
+              {lang === 'zh' ? '分析并记录' : 'Analyze & save'}
+            </Button>
           </div>
 
+          <Button size="small" icon={<History16Regular />} disabled={Boolean(scan.active) || recycling}
+            onClick={() => setHistory({})}>
+            {lang === 'zh' ? '空间变化' : 'Space changes'}
+          </Button>
           <Checkbox
             checked={measureAllocation}
             disabled={Boolean(scan.active) || recycling}
@@ -821,6 +839,23 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
         <ScanStatusBar store={scan.statusStore} cancelled={scan.cancelled} cancel={scan.cancel} lang={lang} />
       )}
 
+      {visible && history && (
+        <DiskHistoryDialog
+          lang={lang}
+          initialId={history.initialId}
+          targetPath={targetPath.trim()}
+          onClose={() => setHistory(null)}
+          onCapture={(path) => {
+            setHistory(null);
+            void runAnalyze(path, true);
+          }}
+          onRule={(id) => {
+            setHistory(null);
+            onOpenRule(id);
+          }}
+        />
+      )}
+
       {!report ? (
         <div
           className={styles.paneCard}
@@ -833,6 +868,11 @@ export const DiskAnalyzerView: React.FC<Props> = ({ visible, lang, onSystemUpdat
             {lang === 'zh'
               ? '点击上方快捷目录或盘符，通过可展开目录树、文件类型分布与 3D 曲面树图三栏联动快速定位大文件与冗余缓存。'
               : 'Select a target folder or drive above to inspect directories, file types, and 3D cushion treemap.'}
+          </Text>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+            {lang === 'zh'
+              ? '用「分析并记录」保存清理前后的两次扫描，在「空间变化」里对比。每个位置在本机保留最近 10 次目录和 ≥100 MiB 文件的路径及大小。普通分析不保存记录。'
+              : 'Use Analyze & save before and after cleanup, then open Space changes. The last 10 scans per location store folder and ≥100 MiB file paths and sizes locally. Regular scans are not saved.'}
           </Text>
         </div>
       ) : (

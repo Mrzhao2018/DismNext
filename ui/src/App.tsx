@@ -215,6 +215,7 @@ const AppShell: React.FC<{
   const styles = useStyles();
   const [lang, setLang] = useState<Lang>(() => storedPreference(LANGUAGE_KEY) === 'en' ? 'en' : 'zh');
   const [tab, setTab] = useState<NavTab>('dashboard');
+  const [requestedRule, setRequestedRule] = useState<string | null>(null);
   const [visitedTabs, setVisitedTabs] = useState(() => new Set<NavTab>(['dashboard']));
   const navigate = useCallback((next: NavTab) => {
     setVisitedTabs((visited) => visited.has(next) ? visited : new Set([...visited, next]));
@@ -523,6 +524,8 @@ const AppShell: React.FC<{
               <Suspense fallback={viewLoading}>
               <SpaceRecycleView
                 visible={tab === 'cleanup'}
+                requestedRule={requestedRule}
+                onRuleOpened={setRequestedRule}
                 lang={lang}
                 entries={cleanupEntries}
                 summary={cleanupSummary}
@@ -550,6 +553,10 @@ const AppShell: React.FC<{
               <DiskAnalyzerView
                 visible={tab === 'diskmap'}
                 lang={lang}
+                onOpenRule={(id) => {
+                  setRequestedRule(id);
+                  navigate('cleanup');
+                }}
                 onSystemUpdated={(sys) =>
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
                 }

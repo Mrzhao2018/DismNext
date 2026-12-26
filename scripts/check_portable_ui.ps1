@@ -100,6 +100,66 @@ function Test-BackgroundRecycleReview([string] $BaseUrl, [string] $Directory) {
     Write-Output 'Packaged desktop reviewed a directory in the background and skipped a mismatched revision.'
 }
 
+function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $HistoryDir, [hashtable] $DiskFiles) {
+    $api = "$BaseUrl/api/diskmap/history"
+    $scanApi = "$BaseUrl/api/scans/start"
+    $request = @{ kind = 'disk_analysis'; path = $Directory; max_depth = 1 }
+    [IO.File]::WriteAllText($DiskFiles.sample, 'one')
+    $started = Invoke-CleanupPost $scanApi $request
+    $ordinary = Wait-ScanResult $BaseUrl $started.id
+    $history = Invoke-RestMethod -Uri $api -Headers $sessionHeaders -TimeoutSec 5
+    if ($ordinary.total_bytes -ne 3 -or $ordinary.history_item -or $null -eq $history.items -or $history.items.Count -ne 0) {
+        throw 'An ordinary disk scan must not save a history record.'
+    }
+
+    $request.save_history = $true
+    $before, $after = foreach ($content in @('one', 'one-more')) {
+        [IO.File]::WriteAllText($DiskFiles.sample, $content)
+        $started = Invoke-CleanupPost $scanApi $request
+        $report = Wait-ScanResult $BaseUrl $started.id
+        $item = $report.history_item
+        if (!$item.id -or $item.id -cnotmatch '\A[0-9a-f]{32}\z') {
+            throw 'The saved scan did not identify the isolated disk history fixture.'
+        }
+        # Keep exact fixture paths for the outer cleanup even if a later assertion fails.
+        $DiskFiles[$item.id] = Join-Path $HistoryDir "$($item.id).dnh"
+        if (![IO.File]::Exists($DiskFiles[$item.id]) -or !$item.root_id -or
+            $item.root_path -ne $report.root_path -or [IO.Path]::GetFileName($item.root_path) -ne [IO.Path]::GetFileName($Directory) -or
+            $item.total_bytes -ne $content.Length -or $item.total_files -ne 1 -or $item.total_dirs -ne 1) {
+            throw 'The recorded scan did not persist the expected fixture totals in portable data.'
+        }
+        $item
+    }
+    $history = Invoke-RestMethod -Uri $api -Headers $sessionHeaders -TimeoutSec 5
+    if ($before.root_id -cne $after.root_id -or $before.id -ceq $after.id -or
+        $history.items.Count -ne 2 -or $history.items[0].id -cne $after.id -or $history.items[1].id -cne $before.id) {
+        throw 'Disk history must list the two scans of the same root newest first.'
+    }
+
+    $diff = Invoke-CleanupPost "$api/compare" @{ before_id = $before.id; after_id = $after.id }
+    if ($diff.directory_changes -ne 1 -or $diff.directories.Count -ne 1 -or
+        $diff.directories[0].path -cne 'cache' -or $diff.directories[0].before_bytes -ne 3 -or
+        $diff.directories[0].after_bytes -ne 8 -or $diff.large_file_changes -ne 0) {
+        throw 'Disk comparison did not report the expected directory growth.'
+    }
+    $trend = Invoke-CleanupPost "$api/trend" @{ root_id = $before.root_id; path = 'cache' }
+    if ($trend.points.Count -ne 2 -or $trend.points[0].id -cne $before.id -or $trend.points[0].bytes -ne 3 -or
+        $trend.points[1].id -cne $after.id -or $trend.points[1].bytes -ne 8) {
+        throw 'The directory trend must include both scans in chronological order.'
+    }
+    $null = Invoke-CleanupPost "$api/compare" @{ before_id = $after.id; after_id = $before.id } 400
+    foreach ($id in @($before.id, $after.id)) {
+        $deleted = Invoke-CleanupPost "$api/delete" @{ id = $id }
+        if (!$deleted.ok -or [IO.File]::Exists($DiskFiles[$id]) -or
+            [IO.File]::ReadAllText($DiskFiles.sample) -cne 'one-more') {
+            throw 'Deleting disk history must remove only the saved record and preserve the sample.'
+        }
+    }
+    $history = Invoke-RestMethod -Uri $api -Headers $sessionHeaders -TimeoutSec 5
+    if ($null -eq $history.items -or $history.items.Count -ne 0) { throw 'Deleted disk scans still appear in history.' }
+    Write-Output 'Packaged desktop verified opt-in disk history, comparison, trend, ordering and deletion.'
+}
+
 function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $Files) {
     $api = "$BaseUrl/api/cleanup"
     $rules = (Invoke-RestMethod -Uri "$api/rules" -Headers $sessionHeaders -TimeoutSec 10).items.rule
@@ -190,6 +250,10 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) "dismnext-portable-$([Guid]::New
 $portable = Join-Path $scratch 'dism-app.exe'
 $inputDir = Join-Path $scratch 'release-smoke-files'
 $dataDir = Join-Path $scratch 'data'
+$diskRoot = Join-Path $scratch 'disk-history-input'
+$diskSampleDir = Join-Path $diskRoot 'cache'
+$diskFiles = @{ sample = Join-Path $diskSampleDir 'sample.bin' }
+$historyDir = Join-Path $dataDir 'disk-history'
 $snapshotDir = Join-Path $dataDir 'snapshots'
 $snapshotFile = Join-Path $snapshotDir 'release-smoke-snapshot.json'
 $profileDir = Join-Path $scratch 'profile'
@@ -220,6 +284,7 @@ try {
     [IO.File]::WriteAllText($implicitCatalog, 'An implicit catalog must never be read.')
     if ($VerifyCleanup) {
         [IO.Directory]::CreateDirectory($inputDir) | Out-Null
+        [IO.Directory]::CreateDirectory($diskSampleDir) | Out-Null
         [IO.Directory]::CreateDirectory($dataDir) | Out-Null
         [IO.Directory]::CreateDirectory($snapshotDir) | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/v2.0.0/release-smoke-snapshot.json') -Destination $snapshotFile
@@ -321,6 +386,7 @@ try {
             throw 'The desktop accepted an invalid restore preview.'
         }
         Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
+        Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files
     }
@@ -334,7 +400,7 @@ try {
     $cleanupDeadline = [DateTime]::UtcNow.AddSeconds(15)
     while ($true) {
         try {
-            foreach ($file in @($portable, $implicitCatalog, $customRules, $snapshotFile) + @($files.Values)) {
+            foreach ($file in @($portable, $implicitCatalog, $customRules, $snapshotFile) + @($files.Values) + @($diskFiles.Values)) {
                 if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
             }
             if (Test-Path -LiteralPath $profileDir) {
@@ -347,7 +413,7 @@ try {
                 }
                 Remove-Item -LiteralPath $profile.FullName -Recurse -Force
             }
-            foreach ($dir in @($inputDir, $snapshotDir, $dataDir, $catalogDir, $scratch)) {
+            foreach ($dir in @($inputDir, $diskSampleDir, $diskRoot, $historyDir, $snapshotDir, $dataDir, $catalogDir, $scratch)) {
                 if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $false) }
             }
             break

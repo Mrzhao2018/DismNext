@@ -2,6 +2,7 @@ use super::{read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanLane;
 use crate::state::AppState;
 use anyhow::Result;
+use dism_core::disk_history::DiskHistory;
 use dism_core::diskmap::{
     analyze_path_with_options, find_duplicate_files, find_orphaned_app_dirs, get_presets,
 };
@@ -12,6 +13,23 @@ use dism_core::SystemInfo;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use tiny_http::{Method, Request};
+
+#[derive(Deserialize)]
+struct ComparisonReq {
+    before_id: String,
+    after_id: String,
+}
+
+#[derive(Deserialize)]
+struct TrendReq {
+    root_id: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct HistoryReq {
+    id: String,
+}
 
 #[derive(Deserialize)]
 struct DiskAnalyzeReq {
@@ -54,6 +72,30 @@ struct RecycleReviewReq {
 
 pub(super) fn handle(req: &mut Request, path: &str, state: &AppState) -> Result<serde_json::Value> {
     match (req.method(), path) {
+        (&Method::Get, "/api/diskmap/history") => {
+            Ok(serde_json::json!({ "items": DiskHistory::user_default().list()? }))
+        }
+        (&Method::Post, "/api/diskmap/history/compare") => {
+            let payload: ComparisonReq = read_json_body(req)?;
+            let rules = state.catalog.read().unwrap().cleanup_rules.clone();
+            let diff = DiskHistory::user_default().compare(
+                &payload.before_id,
+                &payload.after_id,
+                &rules,
+                &SystemInfo::collect(),
+            )?;
+            Ok(serde_json::to_value(diff)?)
+        }
+        (&Method::Post, "/api/diskmap/history/trend") => {
+            let payload: TrendReq = read_json_body(req)?;
+            let points = DiskHistory::user_default().trend(&payload.root_id, &payload.path)?;
+            Ok(serde_json::json!({ "points": points }))
+        }
+        (&Method::Post, "/api/diskmap/history/delete") => {
+            let payload: HistoryReq = read_json_body(req)?;
+            DiskHistory::user_default().delete(&payload.id)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         (&Method::Get, "/api/diskmap/presets") => {
             let presets = get_presets(&SystemInfo::collect());
             Ok(serde_json::json!({ "presets": presets }))

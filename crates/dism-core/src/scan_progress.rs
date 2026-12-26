@@ -69,11 +69,16 @@ impl ScanProgress {
     }
 
     pub(crate) fn begin_recycling(&self) -> Result<()> {
+        self.begin_commit()?;
+        self.set_phase(ScanPhase::Recycling, None);
+        Ok(())
+    }
+
+    pub(crate) fn begin_commit(&self) -> Result<()> {
         self.state
             .lifecycle
             .compare_exchange(RUNNING, COMMITTING, Ordering::Relaxed, Ordering::Relaxed)
             .map_err(|_| ScanCancelled)?;
-        self.set_phase(ScanPhase::Recycling, None);
         Ok(())
     }
 

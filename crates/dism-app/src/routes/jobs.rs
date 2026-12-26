@@ -4,6 +4,7 @@ use crate::state::AppState;
 use crate::state::MaintenanceGuard;
 use anyhow::Result;
 use dism_core::cleaner::{scan_all_with_progress, CleanupLease};
+use dism_core::disk_history::DiskHistory;
 use dism_core::diskmap::{analyze_path_with_options, find_duplicate_files_with_progress};
 use dism_core::features::{list_optional_features, set_feature_enabled_with_progress};
 use dism_core::maintenance::MaintenanceProgress;
@@ -29,6 +30,8 @@ enum ScanRequest {
         max_depth: Option<usize>,
         #[serde(default)]
         measure_allocation: bool,
+        #[serde(default)]
+        save_history: bool,
     },
     DuplicateFiles {
         path: String,
@@ -96,7 +99,19 @@ pub(super) fn handle(
                     path,
                     max_depth,
                     measure_allocation,
+                    save_history,
                 } => {
+                    if save_history {
+                        let (report, item) = DiskHistory::user_default().analyze(
+                            Path::new(path.trim()),
+                            max_depth.unwrap_or(4),
+                            measure_allocation,
+                            progress,
+                        )?;
+                        let mut result = serde_json::to_value(report)?;
+                        result["history_item"] = serde_json::to_value(item)?;
+                        return Ok(result);
+                    }
                     let report = analyze_path_with_options(
                         Path::new(path.trim()),
                         max_depth.unwrap_or(4),

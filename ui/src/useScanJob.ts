@@ -86,7 +86,8 @@ export function useScanJob() {
         }
         const status = await api.getScanStatus<ScanResults[T['kind']]>(id);
         if (status.state === 'cancelled'
-          || (status.state === 'completed' && session.cancelRequested && request.kind !== 'recycle_path')) {
+          || (status.state === 'completed' && session.cancelRequested && request.kind !== 'recycle_path'
+            && !(request.kind === 'disk_analysis' && request.save_history))) {
           if (!session.detached) setCancelled(true);
           return;
         }
