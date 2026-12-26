@@ -16,6 +16,7 @@ function New-AppCacheFixture([Diagnostics.ProcessStartInfo] $Start, [string] $Pr
     $baidu = Join-Path $roaming 'baidunetdisk'
     $heybox = Join-Path $roaming 'heybox-acc-electron'
     $unity = Join-Path $roaming 'UnityHub'
+    $cherry = Join-Path $roaming 'CherryStudio'
     $roots = @{
         'clean-098' = @(Join-Path $ProfileRoot 'AppData\LocalLow\NVIDIA\DXCache')
         'clean-099' = @(Join-Path $roaming 'NVIDIA\ComputeCache')
@@ -26,6 +27,13 @@ function New-AppCacheFixture([Diagnostics.ProcessStartInfo] $Start, [string] $Pr
         'clean-102' = @($baidu)
         'clean-103' = @($heybox)
         'clean-104' = @($unity)
+        'clean-106' = @(Join-Path $roaming 'ichat\CefLocalStorage')
+        'clean-107' = @(Join-Path $local 'Doubao\User Data\Default')
+        'clean-108' = @(Join-Path $roaming 'qq_guild')
+        'clean-109' = @(Join-Path $roaming 'obsidian')
+        'clean-110' = @($cherry, (Join-Path $cherry 'Partitions\webview'))
+        'clean-111' = @(Join-Path $local 'Electronic Arts\EA Desktop\CEF\BrowserCache\EADesktop')
+        'clean-112' = @(Join-Path $local 'Paradox Interactive\launcher-v2\chromium-data')
     }
     $protected = @(
         Join-Path $ProfileRoot 'AppData\LocalLow\NVIDIA\settings.bin'
@@ -41,6 +49,15 @@ function New-AppCacheFixture([Diagnostics.ProcessStartInfo] $Start, [string] $Pr
         Join-Path $unity 'projects.json'
         Join-Path $unity 'pending\update.exe'
         Join-Path $roaming 'UnityHub-updater\pending\installer.exe'
+        Join-Path $roaming 'ichat\CefLocalStorage\messages.db'
+        Join-Path $roaming 'ichat\Cache\keep.bin'
+        Join-Path $local 'Doubao\User Data\Profile 1\Code Cache\keep.bin'
+        Join-Path $roaming 'qq_guild\FileRecv\meeting.docx'
+        Join-Path $roaming 'obsidian\vault\notes.md'
+        Join-Path $cherry 'Partitions\webview-2\Cache\keep.bin'
+        Join-Path $cherry 'Partitions\other\GPUCache\keep.bin'
+        Join-Path $local 'Electronic Arts\EA Desktop\CEF\BrowserCache\other\Cache\keep.bin'
+        Join-Path $local 'Paradox Interactive\launcher-v2\mods\mod.json'
     )
     foreach ($id in $profiles.Keys) {
         $roots[$id] = foreach ($dir in $profiles[$id]) {
@@ -91,7 +108,7 @@ function Test-AppCache([string] $BaseUrl, [hashtable] $Fixture) {
     $targets = $Fixture.targets
     $expected = @{}
     foreach ($id in $targets.Keys) {
-        # Preview only these seven rules. Refuse confirmation on any extra or missing path.
+        # Refuse confirmation on any extra or missing path.
         $scan = Invoke-RestMethod -Uri "$api/preview?id=$id" -Headers $sessionHeaders -TimeoutSec 10
         $paths = $targets[$id]
         if ($scan.id -cne $id -or $scan.source -cne 'app-cache' -or $scan.level -ne 1 -or $scan.is_system_task -ne $false -or
@@ -153,5 +170,5 @@ function Test-AppCache([string] $BaseUrl, [hashtable] $Fixture) {
             throw "App cache cleanup changed a protected file at $path."
         }
     }
-    Write-Output 'Verified seven manual app cache rules, age limits, protected data, links and locked files.'
+    Write-Output "Verified $($targets.Count) manual app cache rules, age limits, protected data, links and locked files."
 }

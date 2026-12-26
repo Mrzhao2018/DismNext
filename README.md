@@ -52,7 +52,7 @@ cargo build --release --workspace --locked
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
 | 开发组件 | 按版本和架构查看 Windows SDK、Python、.NET 和 CUDA / cuDNN 的实际占用，核对安装路径和对应的卸载项。 |
-| 应用深度清理 | 扫描七类应用缓存和已验证的 PowerToys 旧安装包，单独列出 NVIDIA、Codex 和 PowerToys 需要保留的更新文件。 |
+| 应用深度清理 | 扫描 14 条应用缓存规则和已验证的 PowerToys 旧安装包，单独列出 NVIDIA、Codex 和 PowerToys 需要保留的更新文件。 |
 | 磁盘分析 | 按目录、文件类型和大文件查看逻辑大小。可选统计 NTFS 文件数据占用，并对硬链接去重。空间分析、查重与清理规则全量扫描都有进度和取消操作。 |
 | 空间变化 | 在本机记录扫描结果，按大小查看增长和减少的目录、新上榜的大文件和目录趋势，导出 Markdown 对比报告。 |
 | 重复文件 | 用 BLAKE3 按内容找出重复文件，每个硬链接文件只计一次。回收前重新核对文件，批量移入回收站并逐项显示结果。 |
@@ -88,17 +88,20 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 ### 可手动选择的缓存
 
-在「空间回收」按名称搜索以下规则，退出对应应用后先预览文件。七条规则均为 L1，需要手动勾选。只处理至少 7 天未修改的单链接普通文件，保留目录、重解析点和近期文件。核对后又被占用、更改或新增硬链接的文件会跳过。
+在「空间回收」按名称搜索以下规则，退出对应应用后先预览文件。以下规则均为 L1，需要手动勾选。只处理至少 7 天未修改的单链接普通文件，保留目录、重解析点和近期文件。核对后又被占用、更改或新增硬链接的文件会跳过。
 
 | 规则 | 扫描范围 |
 | --- | --- |
 | `clean-098`、`clean-099` | NVIDIA 的 LocalLow 下 DXCache 和 Roaming 下 ComputeCache。清理后游戏或计算任务可能需要重新编译。 |
 | `clean-100` | Codex 桌面版在默认配置及 codex-browser-app 分区下的网页缓存。保留会话、插件、运行时和更新包。 |
 | `clean-101` 至 `clean-104` | Steam、百度网盘、小黑盒加速器、Unity Hub 的网页缓存。 |
+| `clean-106` 至 `clean-112` | ichat、豆包、QQ 频道、Obsidian、Cherry Studio、EA Desktop 和 Paradox 启动器的网页缓存。 |
 
 网页缓存只扫描指定应用下的 `Cache`、`Code Cache` 和 `GPUCache`，排除 Cookie、历史、登录信息和本地数据库等文件。清理后再次打开页面可能需要下载资源。
 
 ### 安装包与运行时
+
+从 v2.6.1 起，常规清理中的 `clean-080` 改为手动选择，仅处理 `%LOCALAPPDATA%\SquirrelTemp\SquirrelSetup.log` 这一处至少 7 天未修改的旧日志。该规则不再扫描 `*-updater` 目录，保留待安装的更新包、安装程序、更新状态和分块映射文件。
 
 `clean-105` 仅处理当前用户 `%LOCALAPPDATA%\Microsoft\PowerToys\Updates` 顶层的旧版 x64 用户安装包。安装包必须至少 30 天未修改，版本严格低于本机用户版主程序。程序会检查文件名、版本资源、产品信息、微软签名、文件占用与硬链接。确认前主程序或安装包被替换时会跳过。此规则也是 L1，清理后如需降级可能需要重新下载。
 
@@ -133,7 +136,7 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 | `clean-071` | Rust Cargo | crates.io 注册表缓存的版本化 `.crate` 下载包 |
 | `clean-085` | npm | `_cacache` 中已识别的内容和索引 |
 | `clean-086` | pip HTTP | `http` 和 `http-v2` 的响应缓存 |
-| `clean-095` | pnpm | npm 公共源的已识别元数据 |
+| `clean-095` | pnpm | npm 公共源的已识别元数据，支持旧布局及 v12 的 `.json` 和 v11 的 `metadata`、`metadata-full` 下的 `.jsonl` |
 | `clean-096` | pip wheel | `wheels` 下符合缓存目录结构的 `.whl` 文件 |
 | `clean-097` | Go | 编译缓存中的索引和编译结果 |
 
@@ -243,5 +246,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.6.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.6.1
 ```

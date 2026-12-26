@@ -3,7 +3,7 @@ function New-ApplicationCleanupFixture([Diagnostics.ProcessStartInfo] $Start, [s
     $local = Join-Path $ProfileRoot 'local'
     if ($ProfileRoot -ne (Join-Path $Start.WorkingDirectory 'profile') -or
         $Start.Environment['USERPROFILE'] -ne $ProfileRoot -or $Start.Environment['LOCALAPPDATA'] -ne $local -or
-        $AppFixture.targets.Count -ne 7) {
+        $AppFixture.targets.Count -ne 14) {
         throw 'Application cleanup tests require the isolated app cache fixture.'
     }
     $programData = Join-Path $ProfileRoot 'ProgramData'

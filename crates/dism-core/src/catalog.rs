@@ -608,6 +608,18 @@ fn validate_app_cache_rule(rule: &CleanupRule) -> Result<()> {
         "clean-102" => web(&[r"%APPDATA%\baidunetdisk"]),
         "clean-103" => web(&[r"%APPDATA%\heybox-acc-electron"]),
         "clean-104" => web(&[r"%APPDATA%\UnityHub"]),
+        "clean-106" => web(&[r"%APPDATA%\ichat\CefLocalStorage"]),
+        "clean-107" => web(&[r"%LOCALAPPDATA%\Doubao\User Data\Default"]),
+        "clean-108" => web(&[r"%APPDATA%\qq_guild"]),
+        "clean-109" => web(&[r"%APPDATA%\obsidian"]),
+        "clean-110" => web(&[
+            r"%APPDATA%\CherryStudio",
+            r"%APPDATA%\CherryStudio\Partitions\webview",
+        ]),
+        "clean-111" => {
+            web(&[r"%LOCALAPPDATA%\Electronic Arts\EA Desktop\CEF\BrowserCache\EADesktop"])
+        }
+        "clean-112" => web(&[r"%LOCALAPPDATA%\Paradox Interactive\launcher-v2\chromium-data"]),
         _ => {
             ensure!(
                 rule.source != "app-cache",
@@ -832,7 +844,7 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            (98..=105)
+            (98..=112)
                 .map(|n| format!("clean-{n:03}"))
                 .collect::<Vec<_>>()
         );
@@ -873,11 +885,15 @@ mod tests {
             .iter()
             .filter(|r| r.source == "app-cache")
             .collect();
-        assert_eq!(rules.len(), 7);
-        for (index, rule) in rules.iter().enumerate() {
-            assert_eq!(rule.id, format!("clean-{:03}", 98 + index));
+        assert_eq!(rules.len(), 14);
+        for (id, rule) in (98..=104).chain(106..=112).zip(&rules) {
+            assert_eq!(rule.id, format!("clean-{id:03}"));
             assert!(rule.description.zh.contains("至少 7 天未修改"));
             assert!(rule.description.en.contains("at least 7 days"));
+            let mut changed = serde_json::to_value(rule).unwrap();
+            changed["scans"][0]["actions"][0]["root_path"] = serde_json::json!(r"%APPDATA%\*");
+            let invalid = serde_json::from_value(changed).unwrap();
+            assert!(validate_app_cache_rule(&invalid).is_err(), "{}", rule.id);
         }
         let mut rule = rules[2].clone();
         for (field, value) in [

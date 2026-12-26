@@ -538,8 +538,7 @@ fn scan_rule_with_budget(
     } else {
         probe_budget
     };
-    let mut collected =
-        collect_scan_targets(active_scan, sys, probe_budget, true, &rule.source, index);
+    let mut collected = collect_scan_targets(active_scan, sys, probe_budget, true, rule, index);
     collected.files.trim_preview();
 
     CleanupScanResult {
@@ -731,8 +730,7 @@ fn plan_cleanup(
         let Some(active_scan) = active_scan else {
             continue;
         };
-        let collected =
-            collect_scan_targets(active_scan, sys, usize::MAX, false, &rule.source, None);
+        let collected = collect_scan_targets(active_scan, sys, usize::MAX, false, rule, None);
         assoc_changed |= collected.assoc_changed;
         let recycle = collected.system_task_proc.as_deref() == Some("BuiltinInstallerCleanup");
 
@@ -804,7 +802,24 @@ fn empty_result(rule: &CleanupRule, applicable: bool) -> CleanupScanResult {
     }
 }
 
+const SQUIRREL_LOG_RULE: &str = "clean-080";
+
 fn select_active_scan<'a>(rule: &'a CleanupRule, sys: &SystemInfo) -> Option<&'a CleanupScan> {
+    // An older external catalog could otherwise re-enable recursive removal of
+    // pending updates. Enforce the same scope for scans, reviews and dry runs.
+    if rule.id == SQUIRREL_LOG_RULE
+        && (rule.level != 1
+            || rule.scans.len() != 1
+            || !matches!(
+                rule.scans[0].actions.as_slice(),
+                [Action::General { root_path, flags, queries, min_age_days: Some(7..), .. }]
+                    if root_path == r"%LOCALAPPDATA%\SquirrelTemp"
+                        && flags == "File"
+                        && queries.as_slice() == ["SquirrelSetup.log"]
+            ))
+    {
+        return None;
+    }
     rule.scans
         .iter()
         .find(|scan| eval_condition(&scan.applicable, sys))
@@ -815,13 +830,13 @@ fn collect_scan_targets<'a>(
     sys: &SystemInfo,
     mut probe_budget: usize,
     preview_only: bool,
-    source: &str,
+    rule: &CleanupRule,
     index: Option<(&'a ScanIndex<'a>, usize)>,
 ) -> CollectedTargets<'a> {
     let mut files = CollectedFiles {
         preview_only,
-        custom_rule: source == "custom",
-        require_single_link: source == "app-cache",
+        custom_rule: rule.source == "custom",
+        require_single_link: rule.source == "app-cache" || rule.id == SQUIRREL_LOG_RULE,
         index,
         ..CollectedFiles::default()
     };
@@ -968,7 +983,7 @@ fn collect_general_action(
         return;
     };
 
-    // The app cache catalog names literal directories. Never expand a profile
+    // These rules name literal directories. Never expand a profile
     // variable containing a wildcard into a different user's cache.
     if files.require_single_link
         && (expanded_root.contains(['*', '?'])
@@ -1096,6 +1111,8 @@ fn collect_general_action(
                     if !has_directory_markers(&target, &t_meta, &files.directory_markers) {
                         continue;
                     }
+                    // A query for a single log must never recurse into a directory
+                    // someone happened to name SquirrelSetup.log.
                     if t_meta.is_file() {
                         record_file_with_meta(
                             &target,
@@ -1105,7 +1122,8 @@ fn collect_general_action(
                             sys.is_admin,
                             probe_budget,
                         );
-                    } else if t_meta.is_dir()
+                    } else if !files.require_single_link
+                        && t_meta.is_dir()
                         && (t_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0
                     {
                         walk_dir_filtered(
@@ -1755,6 +1773,67 @@ mod tests {
         assert!(installed.join("65535.65535.65535.65535/data.tmp").exists());
         assert!(installed.join("1.2.notes.4/data.tmp").exists());
         assert!(unverified.join(old).join("data.tmp").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn squirrel_only_considers_an_old_single_link_setup_log() {
+        let mut rule = crate::catalog::Catalog::load(None)
+            .unwrap()
+            .cleanup_rules
+            .into_iter()
+            .find(|r| r.id == SQUIRREL_LOG_RULE)
+            .unwrap();
+        let sys = SystemInfo::collect();
+        rule.scans[0].applicable = Condition::True;
+        let mut scan = select_active_scan(&rule, &sys).unwrap().clone();
+        let mut legacy = rule.clone();
+        let Action::General { root_path, .. } = &mut legacy.scans[0].actions[0] else {
+            unreachable!()
+        };
+        *root_path = r"%LOCALAPPDATA%\*-updater".into();
+        assert!(select_active_scan(&legacy, &sys).is_none());
+
+        // Override the already validated action's root inside the fixture only.
+        let root = std::env::temp_dir().join(format!("dismnext_squirrel_{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let Action::General { root_path, .. } = &mut scan.actions[0] else {
+            unreachable!()
+        };
+        *root_path = root.to_string_lossy().into_owned();
+        let collect = || collect_scan_targets(&scan, &sys, usize::MAX, false, &rule, None);
+        let log = root.join("SquirrelSetup.log");
+        let aged = |path: &Path| {
+            File::create(path)
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(8 * 86_400))
+                .unwrap();
+        };
+        fs::create_dir(root.join("pending")).unwrap();
+        for name in [
+            "pending/SquirrelSetup.log",
+            "installer.exe",
+            "current.blockmap",
+            "update-info.json",
+            "notes.log",
+        ] {
+            aged(&root.join(name));
+        }
+        fs::write(&log, b"recent").unwrap();
+        assert!(collect().files.targets.is_empty());
+        aged(&log);
+        let result = collect();
+        assert!(result.removable_dirs.is_empty());
+        assert_eq!(result.files.targets.len(), 1);
+        let target = &result.files.targets[0].1;
+        assert_eq!(target.path, log);
+        assert!(target.require_single_link && target.modified_before.is_some());
+        fs::hard_link(&log, root.join("other")).unwrap();
+        assert!(collect().files.targets.is_empty());
+        fs::remove_file(&log).unwrap();
+        fs::create_dir(&log).unwrap();
+        aged(&log.join("keep.txt"));
+        assert!(collect().files.targets.is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

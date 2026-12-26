@@ -25,12 +25,15 @@ function New-DeveloperCacheFixture([Diagnostics.ProcessStartInfo] $Start, [strin
         'clean-071' = Join-Path $cargo 'registry\cache\index.crates.io-example\sample-1.0.0.crate'
         'clean-085' = Join-Path $local ('npm-cache\_cacache\content-v2\sha512\ab\cd\' + 'a' * 124)
         'clean-086' = Join-Path $local ('pip\Cache\http-v2\a\b\c\d\e\abcde' + 'f' * 51 + '.body')
-        'clean-095' = Join-Path $local 'pnpm-cache\metadata-v1.3\registry.npmjs.org\foo.json'
+        'clean-095' = Join-Path $local 'pnpm-cache\v11\metadata-full\registry.npmjs.org\@scope\foo.jsonl'
         'clean-096' = Join-Path $local ('pip\Cache\wheels\ab\cd\ef\' + 'a' * 50 + '\demo-1.0-py3-none-any.whl')
         'clean-097' = Join-Path $local ('go-build\ab\ab' + '1' * 62 + '-d')
     }
     $protected = @(
         Join-Path $local 'npm-cache\_npx\example\node_modules\demo\index.js'
+        Join-Path $local 'pnpm-cache\v11\metadata\private.example\foo.jsonl'
+        Join-Path $local 'pnpm-cache\v11\metadata\registry.npmjs.org\foo.lock.jsonl'
+        Join-Path $local 'pnpm\store\v11\files\foo.jsonl'
         Join-Path $local 'uv\cache\archive-v0\keep.bin'
         Join-Path $ProfileRoot 'project\package.json'
         Join-Path $ProfileRoot 'project\node_modules\demo\index.js'

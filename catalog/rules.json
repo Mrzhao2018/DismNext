@@ -5458,19 +5458,22 @@
     {
       "id": "clean-080",
       "name": {
-        "zh": "Electron / Squirrel 桌面应用更新残留",
-        "en": "Electron / Squirrel App Updater Leftovers"
+        "zh": "Squirrel 旧安装日志",
+        "en": "Old Squirrel setup log"
       },
       "group": {
         "zh": "临时文件",
         "en": "Temporary Files"
       },
       "description": {
-        "zh": "清理现代桌面应用（*-updater 目录及 SquirrelTemp）自动更新后残留的旧安装包缓存。",
-        "en": "Cleans leftover installer packages inside *-updater and SquirrelTemp folders from modern Electron/Squirrel desktop apps."
+        "zh": "仅清理 SquirrelTemp 顶层至少 7 天未修改的 SquirrelSetup.log。保留安装包、待安装更新和更新状态文件。",
+        "en": "Only removes the top-level SquirrelSetup.log in SquirrelTemp after 7 days without changes. Keeps installers, pending updates and update state."
       },
-      "warning": null,
-      "level": 3,
+      "warning": {
+        "zh": "如果正在排查应用安装或更新问题，请保留此日志。",
+        "en": "Keep this log if you are troubleshooting an installation or update."
+      },
+      "level": 1,
       "work": null,
       "source": "win11-modern",
       "scans": [
@@ -5481,37 +5484,20 @@
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "Or",
-            "children": [
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\*-updater",
-                "wow64": null
-              },
-              {
-                "type": "FileExist",
-                "file_path": "%LOCALAPPDATA%\\SquirrelTemp",
-                "wow64": null
-              }
-            ]
+            "type": "FileExist",
+            "file_path": "%LOCALAPPDATA%\\SquirrelTemp",
+            "wow64": null
           },
           "named_applicables": {},
           "actions": [
             {
               "type": "General",
-              "root_path": "%LOCALAPPDATA%\\*-updater",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
               "root_path": "%LOCALAPPDATA%\\SquirrelTemp",
-              "flags": "Directory|File",
+              "flags": "File",
               "id": null,
-              "queries": [],
-              "excluded": []
+              "queries": ["SquirrelSetup.log"],
+              "excluded": [],
+              "min_age_days": 7
             }
           ],
           "rescan": false,
@@ -7955,6 +7941,989 @@
           "actions": [
             {
               "type": "PowerToysDownload"
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-106",
+      "name": {
+        "zh": "ichat 网页缓存",
+        "en": "ichat web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理ichat中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes ichat web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\ichat\\CefLocalStorage\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\ichat\\CefLocalStorage\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\ichat\\CefLocalStorage\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\ichat\\CefLocalStorage\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\ichat\\CefLocalStorage\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\ichat\\CefLocalStorage\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-107",
+      "name": {
+        "zh": "豆包 网页缓存",
+        "en": "Doubao web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理豆包中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Doubao web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-108",
+      "name": {
+        "zh": "QQ 频道 网页缓存",
+        "en": "QQ Guild web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理QQ 频道中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes QQ Guild web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\qq_guild\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\qq_guild\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\qq_guild\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\qq_guild\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\qq_guild\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\qq_guild\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-109",
+      "name": {
+        "zh": "Obsidian 网页缓存",
+        "en": "Obsidian web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Obsidian中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Obsidian web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\obsidian\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\obsidian\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\obsidian\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\obsidian\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\obsidian\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\obsidian\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-110",
+      "name": {
+        "zh": "Cherry Studio 网页缓存",
+        "en": "Cherry Studio web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Cherry Studio中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Cherry Studio web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\GPUCache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%APPDATA%\\CherryStudio\\Partitions\\webview\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-111",
+      "name": {
+        "zh": "EA Desktop 网页缓存",
+        "en": "EA Desktop web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理EA Desktop中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes EA Desktop web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Electronic Arts\\EA Desktop\\CEF\\BrowserCache\\EADesktop\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
+    },
+    {
+      "id": "clean-112",
+      "name": {
+        "zh": "Paradox 启动器 网页缓存",
+        "en": "Paradox Launcher web cache"
+      },
+      "group": {
+        "zh": "缓存文件",
+        "en": "Cache Files"
+      },
+      "description": {
+        "zh": "仅清理Paradox 启动器中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
+        "en": "Removes Paradox Launcher web, code and GPU cache files unchanged for at least 7 days. Keeps logins, history and local databases."
+      },
+      "warning": {
+        "zh": "建议先完全退出应用。下次打开页面时可能需要重新下载资源。",
+        "en": "Quit the app first. Pages may download resources again the next time they open."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-cache",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\Code Cache",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\GPUCache",
+                "wow64": null
+              }
+            ]
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\Code Cache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
+            },
+            {
+              "type": "General",
+              "root_path": "%LOCALAPPDATA%\\Paradox Interactive\\launcher-v2\\chromium-data\\GPUCache",
+              "flags": "File",
+              "id": null,
+              "queries": [],
+              "excluded": [
+                "Cookies*",
+                "Login Data*",
+                "History*",
+                "Web Data*",
+                "IndexedDB",
+                "Local Storage",
+                "Session Storage",
+                "Sessions",
+                "Service Worker",
+                "Preferences",
+                "Secure Preferences",
+                "*.db*",
+                "*.sqlite*",
+                "*.ldb"
+              ],
+              "min_age_days": 7
             }
           ],
           "rescan": false,

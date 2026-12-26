@@ -501,6 +501,15 @@ def app_cache_rules() -> list[dict[str, Any]]:
         (102, "百度网盘", "Baidu Netdisk", [r"%APPDATA%\baidunetdisk"]),
         (103, "小黑盒加速器", "Heybox Accelerator", [r"%APPDATA%\heybox-acc-electron"]),
         (104, "Unity Hub", "Unity Hub", [r"%APPDATA%\UnityHub"]),
+        (106, "ichat", "ichat", [r"%APPDATA%\ichat\CefLocalStorage"]),
+        (107, "豆包", "Doubao", [r"%LOCALAPPDATA%\Doubao\User Data\Default"]),
+        (108, "QQ 频道", "QQ Guild", [r"%APPDATA%\qq_guild"]),
+        (109, "Obsidian", "Obsidian", [r"%APPDATA%\obsidian"]),
+        (110, "Cherry Studio", "Cherry Studio", [
+            r"%APPDATA%\CherryStudio", r"%APPDATA%\CherryStudio\Partitions\webview",
+        ]),
+        (111, "EA Desktop", "EA Desktop", [r"%LOCALAPPDATA%\Electronic Arts\EA Desktop\CEF\BrowserCache\EADesktop"]),
+        (112, "Paradox 启动器", "Paradox Launcher", [r"%LOCALAPPDATA%\Paradox Interactive\launcher-v2\chromium-data"]),
     ]:
         add(number, (f"{zh} 网页缓存", f"{en} web cache"),
             (f"仅清理{zh}中至少 7 天未修改的网页、代码和 GPU 缓存文件。保留登录信息、历史记录和本地数据库。",
@@ -529,7 +538,7 @@ def app_cache_rules() -> list[dict[str, Any]]:
             "rescan": False, "restart": None,
         }],
     })
-    return rules
+    return sorted(rules, key=lambda rule: rule["id"])
 
 
 def build_catalog() -> dict[str, Any]:
@@ -647,19 +656,19 @@ def build_catalog() -> dict[str, Any]:
             ],
         },
         {
-            "name": zh_en("Electron / Squirrel 桌面应用更新残留", "Electron / Squirrel App Updater Leftovers"),
+            "name": zh_en("Squirrel 旧安装日志", "Old Squirrel setup log"),
             "group": loc("临时文件", en_map),
             "description": zh_en(
-                "清理现代桌面应用（*-updater 目录及 SquirrelTemp）自动更新后残留的旧安装包缓存。",
-                "Cleans leftover installer packages inside *-updater and SquirrelTemp folders from modern Electron/Squirrel desktop apps.",
+                "仅清理 SquirrelTemp 顶层至少 7 天未修改的 SquirrelSetup.log。保留安装包、待安装更新和更新状态文件。",
+                "Only removes the top-level SquirrelSetup.log in SquirrelTemp after 7 days without changes. Keeps installers, pending updates and update state.",
             ),
-            "warning": None,
-            "level": 3,
-            "applicable": {"type": "Or", "children": [fe(r"%LOCALAPPDATA%\*-updater"), fe(r"%LOCALAPPDATA%\SquirrelTemp")]},
-            "actions": [
-                gen_act(r"%LOCALAPPDATA%\*-updater"),
-                gen_act(r"%LOCALAPPDATA%\SquirrelTemp"),
-            ],
+            "warning": zh_en(
+                "如果正在排查应用安装或更新问题，请保留此日志。",
+                "Keep this log if you are troubleshooting an installation or update.",
+            ),
+            "level": 1,
+            "applicable": fe(r"%LOCALAPPDATA%\SquirrelTemp"),
+            "actions": [dict(gen_act(r"%LOCALAPPDATA%\SquirrelTemp", "File", ["SquirrelSetup.log"]), min_age_days=7)],
         },
         {
             "name": zh_en("AMD 显卡着色器缓存", "AMD Graphics Shader Cache"),

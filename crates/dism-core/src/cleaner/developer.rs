@@ -198,27 +198,29 @@ enum Entry {
 }
 
 fn pnpm_entry(parents: &[&str], name: &str) -> Option<Entry> {
-    if parents.is_empty() && name == "v12" {
+    if parents.is_empty() && matches!(name, "v11" | "v12") {
         return Some(Entry::Directory);
     }
-    match parents.strip_prefix(&["v12"]).unwrap_or(parents) {
-        [] if matches!(
-            name,
-            "metadata" | "metadata-full" | "metadata-v1.3" | "metadata-full-v1.3"
-        ) =>
-        {
+    // JSONL belongs only to v11's two registry metadata trees.
+    let (dirs, extension) = match parents {
+        ["v11", rest @ ..] => (rest, ".jsonl"),
+        ["v12", rest @ ..] => (rest, ".json"),
+        _ => (parents, ".json"),
+    };
+    match dirs {
+        [] if matches!(name, "metadata" | "metadata-full") => Some(Entry::Directory),
+        [] if extension == ".json" && matches!(name, "metadata-v1.3" | "metadata-full-v1.3") => {
             Some(Entry::Directory)
         }
         [_] if name == "registry.npmjs.org" => Some(Entry::Directory),
         [_, _] if name.strip_prefix('@').is_some_and(package) => Some(Entry::Directory),
-        [_, _] | [_, _, _] if name.strip_suffix(".json").is_some_and(package) => {
-            let lower = name.to_ascii_lowercase();
-            (!lower.ends_with("-lock.json")
-                && !lower.ends_with(".lock.json")
-                && !matches!(
-                    lower.as_str(),
-                    "npm-shrinkwrap.json" | "tsconfig.json" | "settings.json"
-                ))
+        [_, _] | [_, _, _] => {
+            let stem = name.strip_suffix(extension)?;
+            let lower = stem.to_ascii_lowercase();
+            (package(stem)
+                && !lower.ends_with("-lock")
+                && !lower.ends_with(".lock")
+                && !matches!(lower.as_str(), "npm-shrinkwrap" | "tsconfig" | "settings"))
             .then_some(Entry::File)
         }
         _ => None,
@@ -483,6 +485,40 @@ mod tests {
                 r"pnpm-cache\metadata\unknown\foo.json",
                 r"pnpm-cache\store\v3\files\test.json",
                 r"pnpm-cache\pnpm-lock.yaml",
+            ],
+        );
+    }
+
+    #[test]
+    fn pnpm_v11_jsonl_stays_in_public_metadata_trees() {
+        let dir = Fixture::new();
+        let base = r"pnpm-cache\v11\metadata\registry.npmjs.org";
+        let recent = dir.aged(&format!(r"{base}\recent.jsonl"));
+        fs::write(recent, b"recent").unwrap();
+        let linked = dir.aged(&format!(r"{base}\linked.jsonl"));
+        fs::hard_link(linked, dir.0.join("linked")).unwrap();
+        dir.check(
+            Pnpm,
+            &[
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\lib.jsonl",
+                r"pnpm-cache\v11\metadata-full\registry.npmjs.org\@scope\my-lib.jsonl",
+            ],
+            &[
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\lib.json",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\private\lib.jsonl",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\@scope\sub\lib.jsonl",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\@project\package.json",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\@project\lib.jsonl",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\package-lock.jsonl",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\lib.lock.jsonl",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\lib.jsonl.lock",
+                r"pnpm-cache\v11\metadata\registry.npmjs.org\npm-shrinkwrap.jsonl",
+                r"pnpm-cache\v11\metadata\private.example\lib.jsonl",
+                r"pnpm-cache\v11\store\registry.npmjs.org\lib.jsonl",
+                r"pnpm-cache\v11\metadata-v1.3\registry.npmjs.org\lib.jsonl",
+                r"pnpm-cache\v12\metadata\registry.npmjs.org\lib.jsonl",
+                r"pnpm-cache\metadata\registry.npmjs.org\lib.jsonl",
+                r"pnpm\store\v11\files\lib.jsonl",
             ],
         );
     }
