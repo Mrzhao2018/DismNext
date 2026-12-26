@@ -125,32 +125,28 @@ pub fn remove_appx_package(package_full_name: &str) -> Result<()> {
         return Err(anyhow!("Invalid characters in package name '{}'", trimmed));
     }
 
-    let (name, _, _, _) = parse_package_full_name(trimmed);
-    let pkgs = list_appx_packages();
-    if let Some(found) = pkgs.iter().find(|p| p.package_full_name == trimmed) {
-        if found.protected {
-            return Err(anyhow!(
-                "Package '{}' ({}) is marked as protected system/framework component",
-                found.display_name.zh,
-                trimmed
-            ));
-        }
-    } else if matches!(
-        classify_appx(&name, ""),
-        AppxCategory::SystemCore | AppxCategory::Framework
-    ) {
+    // The current picker and a fresh deployment query must agree on the
+    // exact registration. Never substitute a newer version from the family.
+    let selected = list_appx_packages()
+        .into_iter()
+        .find(|p| p.package_full_name.eq_ignore_ascii_case(trimmed))
+        .ok_or_else(|| anyhow!("AppX selection changed. Refresh the app list."))?;
+    if selected.protected {
         return Err(anyhow!(
-            "Package '{}' is a protected system/framework component",
-            trimmed
+            "Package '{}' is protected",
+            selected.display_name.zh
         ));
     }
+    crate::windows_apps::ensure_removable(&selected.package_full_name)?;
 
-    let ps_cmd = format!(
-        "Remove-AppxPackage -Package '{}' -ErrorAction Stop",
-        trimmed
-    );
     let out = crate::system_tools::powershell_command()?
-        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
+        .env("DISMNEXT_APPX_PACKAGE", selected.package_full_name)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Remove-AppxPackage -Package $env:DISMNEXT_APPX_PACKAGE -ErrorAction Stop",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
 

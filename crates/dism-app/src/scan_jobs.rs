@@ -17,6 +17,7 @@ pub(crate) enum ScanLane {
     Duplicates,
     CleanupRules,
     DeveloperComponents,
+    WindowsApps,
     Recycle,
 }
 

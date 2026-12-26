@@ -131,6 +131,7 @@ try {
         if ($init.result.protocolVersion -cne '2025-03-26' -or
             'dismnext_system_overview' -cnotin $tools.result.tools.name -or
             'dismnext_developer_components' -cnotin $tools.result.tools.name -or
+            'dismnext_windows_apps' -cnotin $tools.result.tools.name -or
             'dismnext_review_cleanup' -cnotin $tools.result.tools.name -or
             'dismnext_confirm_cleanup' -cnotin $tools.result.tools.name) {
             throw 'The packaged CLI failed the MCP initialize or tools/list check.'

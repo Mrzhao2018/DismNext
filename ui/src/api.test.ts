@@ -80,4 +80,18 @@ describe('desktop API session', () => {
     expect(fetch.mock.calls[1][1].cache).toBe('no-store');
     expect(fetch.mock.calls[1][1].body).toBeUndefined();
   });
+
+  it('sends package names only for a hinted WindowsApps scan and reloads the picker separately', async () => {
+    const { fetch } = mockSession('', token);
+    fetch.mockImplementation(() => Promise.resolve(Response.json({})));
+    const { api } = await import('./api');
+    const names = ['Contoso.Tools_1.2.3.4_x64__123456789abcd'];
+    await api.startScan({ kind: 'windows_apps' });
+    await api.startScan({ kind: 'windows_apps', package_hints: names });
+    await api.getAppxPackages();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/scans/start', '/api/scans/start', '/api/appx/list']);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ kind: 'windows_apps' });
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ kind: 'windows_apps', package_hints: names });
+    expect(fetch.mock.calls[2][1].cache).toBe('no-store');
+  });
 });

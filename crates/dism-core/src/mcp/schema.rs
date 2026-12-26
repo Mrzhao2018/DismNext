@@ -22,6 +22,12 @@ pub fn tool_definitions() -> Vec<Value> {
             "annotations": { "readOnlyHint": true }
         }),
         json!({
+            "name": "dismnext_windows_apps",
+            "description": "Read-only WindowsApps inventory by package family and version. Includes measured NTFS allocation, exclusive bytes, user data, updates, dependency and registration status. Exclusive bytes do not predict space reclaimed by removal.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true }
+        }),
+        json!({
             "name": "dismnext_scan_cleanup",
             "description": "Scan cleanup rules without modifying files. Across all drives, total_cleanable_bytes covers all candidates and recommended_bytes covers L3 non-system rules. Neither measures actual free space gained. Provide rule_id for detailed file and lock diagnostics.",
             "inputSchema": {

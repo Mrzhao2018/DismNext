@@ -176,6 +176,15 @@ fn dispatch_tool_call(
     let sys = SystemInfo::collect();
 
     match name {
+        "dismnext_windows_apps" => {
+            anyhow::ensure!(
+                args.as_object().is_some_and(|o| o.is_empty()),
+                "This inventory takes no arguments"
+            );
+            Ok(serde_json::to_value(
+                crate::windows_apps::scan_windows_apps(progress, &[])?,
+            )?)
+        }
         "dismnext_developer_components" => {
             anyhow::ensure!(
                 args.as_object().is_some_and(|o| o.is_empty()),
@@ -677,7 +686,11 @@ mod tests {
         });
         let resp = handle_mcp_request(&req, &catalog).expect("tools/list returns response");
         let tools = resp["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 21);
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "dismnext_windows_apps"
+                && t["annotations"]["readOnlyHint"] == true));
         assert!(tools
             .iter()
             .any(|t| t["name"] == "dismnext_developer_components"

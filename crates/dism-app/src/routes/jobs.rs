@@ -27,6 +27,10 @@ use tiny_http::{Method, Request};
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ScanRequest {
     DeveloperComponents,
+    WindowsApps {
+        #[serde(default)]
+        package_hints: Vec<String>,
+    },
     DiskAnalysis {
         path: String,
         max_depth: Option<usize>,
@@ -95,12 +99,17 @@ pub(super) fn handle(
                 ScanRequest::DuplicateFiles { .. } => ScanLane::Duplicates,
                 ScanRequest::CleanupRules { .. } => ScanLane::CleanupRules,
                 ScanRequest::DeveloperComponents => ScanLane::DeveloperComponents,
+                ScanRequest::WindowsApps { .. } => ScanLane::WindowsApps,
                 ScanRequest::RecycleReview { .. } | ScanRequest::RecyclePath(_) => {
                     ScanLane::Recycle
                 }
             };
             let app = Arc::clone(state);
             let id = state.scan_jobs.start(lane, move |progress| match payload {
+                ScanRequest::WindowsApps { package_hints } => {
+                    let report = dism_core::windows_apps::scan_windows_apps(progress, &package_hints)?;
+                    Ok(serde_json::to_value(report)?)
+                }
                 ScanRequest::DeveloperComponents => {
                     let result = dism_core::components::scan_developer_components(progress)?;
                     Ok(serde_json::to_value(result)?)

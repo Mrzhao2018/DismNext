@@ -76,6 +76,57 @@ function Wait-ScanResult([string] $BaseUrl, [long] $Id, [int] $TimeoutSec = 10) 
     throw 'Scan job did not finish.'
 }
 
+function Test-InventoryClients(
+    [string] $BaseUrl, [string] $Cli, [Diagnostics.ProcessStartInfo] $Desktop,
+    [hashtable] $Fixture, [string] $Kind, [string] $CliArguments, [scriptblock] $AssertReport
+) {
+    $request = @{ kind = $Kind }
+    if ($Fixture.hints) { $request.package_hints = $Fixture.hints }
+    $started = Invoke-CleanupPost "$BaseUrl/api/scans/start" $request
+    $desktopResult = Wait-ScanResult $BaseUrl $started.id 120
+    if ($Fixture.hints -and $desktopResult.hints_matched -ne 1) {
+        throw 'Only the single existing, valid package name should match the CSV hints.'
+    }
+    & $AssertReport $desktopResult $Fixture
+    if (!$Cli) { return }
+
+    $child = [Diagnostics.ProcessStartInfo]::new($Cli)
+    $child.WorkingDirectory = $Desktop.WorkingDirectory
+    $child.UseShellExecute = $false
+    $child.CreateNoWindow = $true
+    $child.RedirectStandardInput = $true
+    $child.RedirectStandardOutput = $true
+    $child.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $child.Environment.Clear()
+    foreach ($entry in $Desktop.Environment.GetEnumerator()) { $child.Environment[$entry.Key] = $entry.Value }
+    foreach ($command in @($CliArguments, 'mcp')) {
+        $child.Arguments = $command
+        $client = [Diagnostics.Process]::Start($child)
+        try {
+            $output = $client.StandardOutput.ReadToEndAsync()
+            if ($command -eq 'mcp') {
+                $request = @{
+                    jsonrpc = '2.0'; id = 1; method = 'tools/call'
+                    params = @{ name = "dismnext_$Kind"; arguments = @{} }
+                }
+                $client.StandardInput.WriteLine((ConvertTo-Json -InputObject $request -Compress -Depth 4))
+            }
+            $client.StandardInput.Close()
+            if (!$client.WaitForExit(120000) -or $client.ExitCode -ne 0) { throw "$Kind scan failed for $command." }
+            $report = $output.GetAwaiter().GetResult() | ConvertFrom-Json
+            if ($command -eq 'mcp') {
+                if ($report.error -or $report.result.isError) { throw "MCP rejected the $Kind scan." }
+                $report = $report.result.content[0].text | ConvertFrom-Json
+            }
+            & $AssertReport $report $Fixture
+        } finally {
+            if (!$client.HasExited) { Stop-Process -InputObject $client }
+            $client.Dispose()
+        }
+    }
+    Write-Output "Verified read-only $Kind inventory and hard-link accounting in desktop, CLI and MCP."
+}
+
 function Test-BackgroundRecycleReview([string] $BaseUrl, [string] $Directory) {
     $scanApi = "$BaseUrl/api/scans/start"
     $started = Invoke-CleanupPost $scanApi @{
@@ -165,6 +216,7 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
 . (Join-Path $PSScriptRoot 'fixtures/app_cache.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/application_cleanup.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/developer_components.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/windows_apps.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/updater.ps1')
 
 function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
@@ -377,6 +429,7 @@ try {
         $updaterFixture = New-UpdaterFixture $start $profileDir
         $applicationFixture = New-ApplicationCleanupFixture $start $profileDir $appFixture
         $componentsFixture = New-DeveloperComponentsFixture $start $profileDir
+        $windowsAppsFixture = New-WindowsAppsFixture $start $profileDir
     }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -472,7 +525,10 @@ try {
         Test-DeveloperCache $baseUrl $developerFixture
         Test-UpdaterProtection $baseUrl $updaterFixture
         Test-ApplicationCleanup $baseUrl $applicationFixture
-        Test-DeveloperComponents $baseUrl $Cli $start $componentsFixture
+        Test-InventoryClients $baseUrl $Cli $start $componentsFixture 'developer_components' 'components --json' `
+            ${function:Assert-ComponentInventory}
+        Test-InventoryClients $baseUrl $Cli $start $windowsAppsFixture 'windows_apps' 'appx inventory --json' `
+            ${function:Assert-WindowsAppsInventory}
         Test-AppCache $baseUrl $appFixture
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir

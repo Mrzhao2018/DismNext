@@ -39,6 +39,13 @@ pub(crate) struct AllocationScan {
     unreadable: AtomicUsize,
 }
 
+pub(crate) struct FileAllocation {
+    pub(crate) bytes: u64,
+    pub(crate) link_count: u32,
+    /// Only multi-link files need an identity for deduplication.
+    pub(crate) linked: Option<FileIdentity>,
+}
+
 impl AllocationScan {
     pub(crate) fn for_path(path: &Path) -> Result<Self, DiskAllocation> {
         Self::require_ntfs(path)?;
@@ -91,6 +98,11 @@ impl AllocationScan {
         path: &Path,
         attributes: u32,
     ) -> Option<(u64, Option<FileIdentity>)> {
+        let allocation = Self::measure_file_with_links(path, attributes)?;
+        Some((allocation.bytes, allocation.linked))
+    }
+
+    pub(crate) fn measure_file_with_links(path: &Path, attributes: u32) -> Option<FileAllocation> {
         let file = open_for_attributes(path, 0).ok()?;
         let mut standard = MaybeUninit::<FILE_STANDARD_INFO>::uninit();
         let ok = unsafe {
@@ -120,7 +132,11 @@ impl AllocationScan {
         } else {
             None
         };
-        Some((bytes, linked))
+        Some(FileAllocation {
+            bytes,
+            link_count: standard.NumberOfLinks,
+            linked,
+        })
     }
 
     pub(crate) fn record_unreadable(&self) {

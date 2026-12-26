@@ -40,35 +40,3 @@ function Assert-ComponentInventory($Report, [hashtable] $Fixture) {
         if ((Get-Item -LiteralPath $file).Length -ne 8192) { throw 'A component sample was modified.' }
     }
 }
-
-function Test-DeveloperComponents([string] $BaseUrl, [string] $Cli, [Diagnostics.ProcessStartInfo] $Desktop, [hashtable] $Fixture) {
-    $started = Invoke-CleanupPost "$BaseUrl/api/scans/start" @{ kind = 'developer_components' }
-    Assert-ComponentInventory (Wait-ScanResult $BaseUrl $started.id 120) $Fixture
-    if (!$Cli) { return }
-    foreach ($command in @('components --json', 'mcp')) {
-        $child = [Diagnostics.ProcessStartInfo]::new($Cli, $command)
-        $child.WorkingDirectory = $Desktop.WorkingDirectory
-        $child.UseShellExecute = $false
-        $child.CreateNoWindow = $true
-        $child.RedirectStandardInput = $true
-        $child.RedirectStandardOutput = $true
-        $child.Environment.Clear()
-        foreach ($entry in $Desktop.Environment.GetEnumerator()) { $child.Environment[$entry.Key] = $entry.Value }
-        $client = [Diagnostics.Process]::Start($child)
-        try {
-            $output = $client.StandardOutput.ReadToEndAsync()
-            if ($command -eq 'mcp') {
-                $client.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dismnext_developer_components","arguments":{}}}')
-            }
-            $client.StandardInput.Close()
-            if (!$client.WaitForExit(120000) -or $client.ExitCode -ne 0) { throw "Component scan failed for $command." }
-            $report = $output.GetAwaiter().GetResult() | ConvertFrom-Json
-            if ($command -eq 'mcp') { $report = $report.result.content[0].text | ConvertFrom-Json }
-            Assert-ComponentInventory $report $Fixture
-        } finally {
-            if (!$client.HasExited) { Stop-Process -InputObject $client }
-            $client.Dispose()
-        }
-    }
-    Write-Output 'Verified read-only component inventory, version ordering and hard-link totals in desktop, CLI and MCP.'
-}

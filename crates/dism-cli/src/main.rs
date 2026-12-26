@@ -185,6 +185,11 @@ enum StartupCommands {
 
 #[derive(Subcommand)]
 enum AppxCommands {
+    /// Measure WindowsApps versions, dependencies and current-user data (read-only)
+    Inventory {
+        #[arg(long)]
+        json: bool,
+    },
     /// List installed AppX/MSIX packages
     List {
         #[arg(long)]
@@ -766,6 +771,65 @@ fn main() -> Result<()> {
             }
         },
         Commands::Appx { action } => match action {
+            AppxCommands::Inventory { json } => {
+                let report = dism_core::windows_apps::scan_windows_apps(
+                    &dism_core::scan_progress::ScanProgress::default(),
+                    &[],
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    return Ok(());
+                }
+                let size =
+                    |bytes: Option<u64>| bytes.map(fmt_bytes).unwrap_or_else(|| "unknown".into());
+                for group in report.groups {
+                    println!(
+                        "{}  {}  (apps {}, data {}, updates {}){}",
+                        group.family_name,
+                        size(group.allocated_bytes),
+                        size(group.install_bytes),
+                        size(group.user_data_bytes),
+                        size(group.update_bytes),
+                        if group.partial { " [partial]" } else { "" }
+                    );
+                    for v in group.versions {
+                        println!(
+                            "  {} {}  {}  exclusive {}  {}{}{}{}{}",
+                            v.version,
+                            v.arch,
+                            size(v.allocated_bytes),
+                            size(v.exclusive_bytes),
+                            if v.current_user == Some(true) {
+                                "current user"
+                            } else {
+                                "unverified"
+                            },
+                            if v.other_users == Some(true) {
+                                " / other users"
+                            } else {
+                                ""
+                            },
+                            if v.staged == Some(true) {
+                                " / staged"
+                            } else {
+                                ""
+                            },
+                            if v.protected { " / protected" } else { "" },
+                            if v.partial { " / partial" } else { "" }
+                        );
+                        if !v.dependents.is_empty() {
+                            println!("    Required by: {}", v.dependents.join(", "));
+                        }
+                    }
+                }
+                println!("Measured NTFS allocation: {} ({} hard-link aliases excluded). Exclusive usage does not predict free space after removal.",size(report.allocated_bytes),report.hard_link_aliases);
+                if report.partial {
+                    println!("Partial coverage. Some files, registrations or package directories could not be checked.");
+                }
+                if !report.all_users_checked {
+                    println!("Other users and staging status could not be verified.");
+                }
+            }
             AppxCommands::List { category, json } => {
                 let mut pkgs = list_appx_packages();
                 if let Some(ref cat) = category {

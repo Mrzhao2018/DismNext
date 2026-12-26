@@ -31,6 +31,7 @@ pub mod system_tools;
 mod ttl_cache;
 pub mod uninstaller;
 pub mod win_util;
+pub mod windows_apps;
 
 pub use appx::{list_appx_packages, remove_appx_package, AppxCategory, AppxPackageInfo};
 pub use catalog::{Catalog, CleanupRule, CustomRuleInput, OptimizationGroup};

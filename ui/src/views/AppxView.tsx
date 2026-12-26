@@ -1,6 +1,8 @@
 import { VirtualList } from './VirtualList';
 import { DeveloperComponentsPanel } from './DeveloperComponentsPanel';
+import { WindowsAppsPanel } from './WindowsAppsPanel';
 import { matchDesktopApps, type ComponentTarget } from '../developerComponents';
+import { managementTarget } from '../windowsApps';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Badge,
@@ -41,6 +43,7 @@ import {
   LeftoverSkipReason,
   Win32AppInfo,
   Win32UninstallStatus,
+  WindowsAppsVersion,
   api,
   formatBytes,
   pickText,
@@ -112,7 +115,7 @@ const useStyles = makeStyles({
 
 export const AppxView: React.FC<Props> = ({ lang }) => {
   const styles = useStyles();
-  const [mode, setMode] = useState<'win32' | 'appx' | 'components'>('win32');
+  const [mode, setMode] = useState<'win32' | 'appx' | 'components' | 'windows_apps'>('win32');
   const [componentFilter, setComponentFilter] = useState<ComponentTarget | null>(null);
   // Remounting also detaches a pending scan so a late result cannot restore stale component data.
   const [componentRevision, setComponentRevision] = useState(0);
@@ -147,6 +150,9 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
   const deferredAppxSearch = React.useDeferredValue(appxSearch);
   const [confirmPkg, setConfirmPkg] = useState<AppxPackageInfo | null>(null);
   const [removingAppx, setRemovingAppx] = useState(false);
+  const [windowsAppsRevision, setWindowsAppsRevision] = useState(0);
+  const appxRequest = React.useRef(0);
+  const pendingReview = React.useRef<WindowsAppsVersion | null>(null);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -178,23 +184,47 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     void loadWin32(target);
   };
 
-  const loadAppx = async () => {
+  const loadAppx = useCallback(async () => {
+    const request = ++appxRequest.current;
     setLoadingAppx(true);
     setErrorMsg(null);
     try {
       const res = await api.getAppxPackages();
+      if (request !== appxRequest.current) return;
       setPackages(res.packages);
+      return res.packages;
     } catch (e) {
-      setErrorMsg(String(e));
+      if (request === appxRequest.current) {
+        setPackages([]);
+        setErrorMsg(String(e));
+      }
     } finally {
-      setLoadingAppx(false);
+      if (request === appxRequest.current) setLoadingAppx(false);
+    }
+  }, []);
+
+  const reviewWindowsApp = async (version: WindowsAppsVersion) => {
+    if (loadingAppx || removingAppx || pendingReview.current || !managementTarget(version, packages)) return;
+    pendingReview.current = version;
+    setNotice(null);
+    const fresh = await loadAppx();
+    // Do not open a dialog after the user switches to another tab.
+    if (pendingReview.current !== version) return;
+    pendingReview.current = null;
+    if (!fresh) return;
+    const target = managementTarget(version, fresh);
+    if (target) setConfirmPkg(target);
+    else {
+      setWindowsAppsRevision((revision) => revision + 1);
+      setErrorMsg(lang === 'zh' ? '应用注册信息已变更，无法核对所选版本。'
+        : 'The selected version could not be verified against the current app list.');
     }
   };
 
   useEffect(() => {
     void loadWin32();
     void loadAppx();
-  }, [loadWin32]);
+  }, [loadWin32, loadAppx]);
 
   const pollUninstall = uninstall === undefined || uninstall?.state === 'running';
   useEffect(() => {
@@ -355,13 +385,15 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
   };
 
   const handleConfirmRemoveAppx = async () => {
-    if (!confirmPkg) return;
+    if (!confirmPkg || confirmPkg.protected || removingAppx || loadingAppx || !packages.includes(confirmPkg)) return;
+    ++appxRequest.current;
     setRemovingAppx(true);
     setErrorMsg(null);
     setNotice(null);
     try {
       const res = await api.removeAppxPackage(confirmPkg.package_full_name);
       invalidateComponents();
+      setWindowsAppsRevision((revision) => revision + 1);
       setPackages(res.packages);
       setNotice(
         lang === 'zh'
@@ -370,6 +402,10 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
       );
       setConfirmPkg(null);
     } catch (e) {
+      if (mode === 'windows_apps') {
+        setConfirmPkg(null);
+        setWindowsAppsRevision((revision) => revision + 1);
+      }
       setErrorMsg(String(e));
     } finally {
       setRemovingAppx(false);
@@ -503,7 +539,8 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
             style={{ flexWrap: 'wrap' }}
             aria-label={lang === 'zh' ? '应用管理' : 'App management'}
             onTabSelect={(_, { value }) => {
-              if (value === 'win32' || value === 'appx' || value === 'components') {
+              if (value === 'win32' || value === 'appx' || value === 'components' || value === 'windows_apps') {
+                if (value !== 'windows_apps') pendingReview.current = null;
                 if (value !== 'win32') setComponentFilter(null);
                 setMode(value);
               }
@@ -522,10 +559,11 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
             <Tab value="components">
               {lang === 'zh' ? '开发组件' : 'Developer components'}
             </Tab>
+            <Tab value="windows_apps">WindowsApps</Tab>
           </TabList>
         </div>
 
-        {mode !== 'components' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        {(mode === 'win32' || mode === 'appx') && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Input
             size="small"
             contentBefore={<Search20Regular />}
@@ -558,6 +596,13 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         <DeveloperComponentsPanel key={componentRevision} lang={lang} onLocate={locateComponent}
           stale={componentRevision > 0}
           blocked={uninstallBusy || checkingUninstall || launchingUninstall || removingAppx} />
+      </div>
+
+      <div hidden={mode !== 'windows_apps'} style={{ flex: 1, minHeight: 0 }}>
+        <WindowsAppsPanel key={windowsAppsRevision} lang={lang} packages={packages}
+          onReview={(version) => void reviewWindowsApp(version)}
+          stale={windowsAppsRevision > 0}
+          blocked={loadingAppx || removingAppx || uninstallBusy || checkingUninstall || launchingUninstall} />
       </div>
 
       {mode === 'win32' && componentFilter && (
@@ -618,7 +663,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         </div>
       )}
 
-      {mode !== 'components' && <div className={styles.listCard}>
+      {(mode === 'win32' || mode === 'appx') && <div className={styles.listCard}>
         {mode === 'win32' ? (
           loadingWin32 ? (
             <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
@@ -996,8 +1041,8 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
                 <>
                   <Text block>
                     {lang === 'zh'
-                      ? `确定要卸载「${pickText(confirmPkg.display_name, lang)}」吗？之后如有需要可从应用商店重新获取。`
-                      : `Uninstall "${pickText(confirmPkg.display_name, lang)}"? You can reinstall it later from the Store.`}
+                      ? `确定为当前用户卸载「${pickText(confirmPkg.display_name, lang)}」${confirmPkg.version}（${confirmPkg.arch}）吗？应用的本地数据可能一并移除。`
+                      : `Uninstall "${pickText(confirmPkg.display_name, lang)}" ${confirmPkg.version} (${confirmPkg.arch}) for this user? Local app data may also be removed.`}
                   </Text>
                   <Text
                     block

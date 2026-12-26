@@ -751,6 +751,7 @@ export type ScanRequest =
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
   | { kind: 'cleanup_rules'; scope?: CleanupScope }
   | { kind: 'developer_components' }
+  | { kind: 'windows_apps'; package_hints?: string[] }
   | { kind: 'recycle_review'; path: string; is_dir: boolean; scan_started_at: string }
   | { kind: 'recycle_path'; path: string; stamp: string };
 
@@ -816,6 +817,49 @@ export interface DeveloperComponentReport {
   file_count: number;
   hard_link_aliases: number;
   partial: boolean;
+}
+
+export interface WindowsAppsVersion {
+  package_full_name: string;
+  version: string;
+  arch: string;
+  install_location: string;
+  allocated_bytes: number | null;
+  exclusive_bytes: number | null;
+  partial: boolean;
+  current_user: boolean | null;
+  other_users: boolean | null;
+  staged: boolean | null;
+  framework: boolean;
+  non_removable: boolean;
+  dependents: string[];
+  protected: boolean;
+  can_manage: boolean;
+}
+
+interface WindowsAppsUsage {
+  allocated_bytes: number | null;
+  install_bytes: number | null;
+  user_data_bytes: number | null;
+  update_bytes: number | null;
+  partial: boolean;
+}
+
+export interface WindowsAppsGroup extends WindowsAppsUsage {
+  name: string;
+  family_name: string;
+  versions: WindowsAppsVersion[];
+  multi_version: boolean;
+}
+
+export interface WindowsAppsReport extends WindowsAppsUsage {
+  groups: WindowsAppsGroup[];
+  file_count: number;
+  hard_link_aliases: number;
+  current_user_checked: boolean;
+  all_users_checked: boolean;
+  directory_listed: boolean;
+  hints_matched: number;
 }
 
 export interface Win32AppInfo {
@@ -1011,7 +1055,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id, enabled }),
     }),
-  getAppxPackages: () => reqJson<{ packages: AppxPackageInfo[] }>('/api/appx/list'),
+  getAppxPackages: () => reqJson<{ packages: AppxPackageInfo[] }>('/api/appx/list', { cache: 'no-store' }),
   removeAppxPackage: (package_full_name: string) =>
     reqJson<{ removed: string; packages: AppxPackageInfo[] }>('/api/appx/remove', {
       method: 'POST',

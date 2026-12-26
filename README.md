@@ -52,6 +52,7 @@ cargo build --release --workspace --locked
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
 | 开发组件 | 按版本和架构查看 Windows SDK、Python、.NET 和 CUDA / cuDNN 的实际占用，核对安装路径和对应的卸载项。 |
+| WindowsApps | 按包家族汇总应用本体、当前用户数据和更新包，查看并存版本、独占空间、注册状态及依赖。可用 WinDirStat 的 CSV 补充包名。 |
 | 应用深度清理 | 扫描 14 条应用缓存规则和已验证的 PowerToys 旧安装包，单独列出 NVIDIA、Codex 和 PowerToys 需要保留的更新文件。 |
 | 磁盘分析 | 按目录、文件类型和大文件查看逻辑大小。可选统计 NTFS 文件数据占用，并对硬链接去重。空间分析、查重与清理规则全量扫描都有进度和取消操作。 |
 | 空间变化 | 在本机记录扫描结果，按大小查看增长和减少的目录、新上榜的大文件和目录趋势，导出 Markdown 对比报告。 |
@@ -110,6 +111,24 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 - NVIDIA App 的驱动和应用更新按下载目录标识与对应解包目录合并，显示包版本和已安装版本。
 - Codex 运行时按安装包文件名与当前用户注册的同架构运行时对比。注册版本不能证明旧包已无用途，所有运行时包及已暂存的 `prepared.msix` 都保留。
 - PowerToys 未满足清理条件的安装包只在清单中展示。版本提示仅供参考。遇到无法读取的位置时，清单可能只显示部分结果。
+
+## WindowsApps 多版本管理
+
+进入「应用卸载管理 → WindowsApps」，点击「扫描 WindowsApps」。列表按已测占用从大到小排列。点击「多版本」或搜索应用，展开一行即可核对架构、路径、依赖该版本的包和各版本独占大小。扫描可以取消。
+
+程序检查本机原生 `Program Files\WindowsApps` 下的主包和框架等版本目录。包名与发布者 ID 相同的包合并展示。只有相同架构下的不同版本才会标记为多版本。语言资源、缩放资源和捆绑包目录不单独列为应用版本。其他磁盘的应用库和 `Windows\SystemApps` 不在本次统计范围内。
+
+标准权限可能无法列出整个目录。可点击「从 CSV 补充扫描」选择 WinDirStat 导出的 UTF-8 CSV。页面在本地分段读取，向本机扫描任务仅传入最多 4096 个符合格式的包目录名。程序在固定安装位置重新核实目录并测量文件，不采用 CSV 中的大小或路径执行操作。快照里已经消失的包会跳过。其他用户和暂存状态仅在有相应权限且能核实的情况下显示，不会自动提权或更改目录权限。
+
+| 统计项 | 计算范围 |
+| --- | --- |
+| 应用本体 | 每个版本的安装目录。版本独占量只计入所有硬链接均在该目录内的文件。 |
+| 用户数据 | 当前用户 `%LOCALAPPDATA%\Packages\<包家族>` 下的文件，多个版本和架构共用一份统计，扣除下列更新包。 |
+| 更新包 | `LocalCache\windows-updates` 和已识别的 Codex 运行时暂存目录顶层的 AppX、MSIX 及对应捆绑安装包。 |
+
+版本大小单独统计，分类与总量跨目录去重。部分可读时仅汇总实测数据，横线表示未知。独占空间不能用来预测卸载收益。更新包可能与「应用深度清理」的只读清单重合，请勿重复相加。
+
+「核对卸载」仅对可核实的当前用户应用开放，先显示匹配的完整包名和确认窗口。提交时会重新核对系统注册与依赖信息。共享框架、被依赖的包、系统保护项、已暂存的包和无法确认身份的版本均不提供此操作。卸载通过 Windows 的 `Remove-AppxPackage` 针对当前用户执行。扫描和导入不会卸载应用，也不会直接删除 WindowsApps 文件。
 
 ## 开发组件管理
 
@@ -170,6 +189,8 @@ $cli = '.\target\release\dism-cli.exe'
 & $cli scan --apps
 & $cli components
 & $cli components --json
+& $cli appx inventory
+& $cli appx inventory --json
 & $cli preview clean-100
 & $cli clean clean-100
 & $cli preview clean-085
@@ -189,6 +210,8 @@ $cli = '.\target\release\dism-cli.exe'
 `scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
 
 `components --json` 返回只读开发组件清单。顶层 `allocated_bytes` 为去重后的合计，每项的 `allocated_bytes` 为单独统计的占用，`accounted_bytes` 为该项计入合计的字节数。未知值为 `null`。MCP 可调用 `dismnext_developer_components` 并传入 `{}`。桌面端通过 `POST /api/scans/start` 提交 `{"kind":"developer_components"}` 启动后台任务。
+
+`appx inventory --json` 和只读 MCP 工具 `dismnext_windows_apps`（参数 `{}`）返回同一份结构。`groups` 按包家族组织各版本，`directory_listed`、`current_user_checked` 和 `all_users_checked` 分别说明目录枚举、当前用户注册和所有用户注册的核实情况。桌面端用 `POST /api/scans/start` 提交 `{"kind":"windows_apps"}`，可选的 `package_hints` 只接受包名数组。
 
 `diskmap --allocated` 会额外读取 NTFS 文件数据的分配空间，并报告无法测量的文件。目录树、文件类型和大文件排名按逻辑大小计算。
 
@@ -246,5 +269,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.6.1
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.7.0
 ```
