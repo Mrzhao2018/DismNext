@@ -51,6 +51,7 @@ cargo build --release --workspace --locked
 | --- | --- |
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
+| 应用深度清理 | 扫描七类应用缓存和已验证的 PowerToys 旧安装包，单独列出 NVIDIA、Codex 和 PowerToys 需要保留的更新文件。 |
 | 磁盘分析 | 按目录、文件类型和大文件查看逻辑大小。可选统计 NTFS 文件数据占用，并对硬链接去重。空间分析、查重与清理规则全量扫描都有进度和取消操作。 |
 | 空间变化 | 在本机记录扫描结果，按大小查看增长和减少的目录、新上榜的大文件和目录趋势，导出 Markdown 对比报告。 |
 | 重复文件 | 用 BLAKE3 按内容找出重复文件，每个硬链接文件只计一次。回收前重新核对文件，批量移入回收站并逐项显示结果。 |
@@ -80,7 +81,11 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 切换页面时，空间分析和空间回收会保留已加载的结果及正在运行的扫描。主题和语言偏好会保存在浏览器中，首次使用时主题跟随系统设置。
 
-## 应用缓存
+## 应用深度清理
+
+打开「空间回收 → 应用深度清理」后先扫描。点击规则可预览文件，手动勾选后可以模拟清理、核对并确认。常规、开发和应用三个范围分别保存勾选。重新扫描专项会清空该范围的选择，专项结果不会替换首页全量扫描的统计。
+
+### 可手动选择的缓存
 
 在「空间回收」按名称搜索以下规则，退出对应应用后先预览文件。七条规则均为 L1，需要手动勾选。只处理至少 7 天未修改的单链接普通文件，保留目录、重解析点和近期文件。核对后又被占用、更改或新增硬链接的文件会跳过。
 
@@ -91,6 +96,16 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 | `clean-101` 至 `clean-104` | Steam、百度网盘、小黑盒加速器、Unity Hub 的网页缓存。 |
 
 网页缓存只扫描指定应用下的 `Cache`、`Code Cache` 和 `GPUCache`，排除 Cookie、历史、登录信息和本地数据库等文件。清理后再次打开页面可能需要下载资源。
+
+### 安装包与运行时
+
+`clean-105` 仅处理当前用户 `%LOCALAPPDATA%\Microsoft\PowerToys\Updates` 顶层的旧版 x64 用户安装包。安装包必须至少 30 天未修改，版本严格低于本机用户版主程序。程序会检查文件名、版本资源、产品信息、微软签名、文件占用与硬链接。确认前主程序或安装包被替换时会跳过。此规则也是 L1，清理后如需降级可能需要重新下载。
+
+扫描后点击「更新包与运行时」查看只读清单。清单占用按文件长度统计，同一文件的硬链接只计一次，不计入清理候选量。
+
+- NVIDIA App 的驱动和应用更新按下载目录标识与对应解包目录合并，显示包版本和已安装版本。
+- Codex 运行时按安装包文件名与当前用户注册的同架构运行时对比。注册版本不能证明旧包已无用途，所有运行时包及已暂存的 `prepared.msix` 都保留。
+- PowerToys 未满足清理条件的安装包只在清单中展示。版本提示仅供参考。遇到无法读取的位置时，清单可能只显示部分结果。
 
 ## 开发环境专项清理
 
@@ -132,6 +147,9 @@ $cli = '.\target\release\dism-cli.exe'
 & $cli info
 & $cli scan
 & $cli scan --developer
+& $cli scan --apps
+& $cli preview clean-100
+& $cli clean clean-100
 & $cli preview clean-085
 & $cli clean clean-085
 & $cli preview clean-042
@@ -145,6 +163,8 @@ $cli = '.\target\release\dism-cli.exe'
 `clean-042` 是内置的「临时文件」规则。`clean` 默认执行 Dry Run。运行 `clean clean-042 --execute` 会在终端展示本次复核结果，输入 `CLEAN` 后执行这份计划。用 `--help` 查看子命令。`info`、`scan` 和 `preview` 等命令支持 `--json`。
 
 `scan --developer --json` 可单独列出六条开发缓存规则。MCP 工具 `dismnext_scan_cleanup` 可传入 `{"scope":"developer"}`，还可以加 `rule_id` 预览其中一条规则。省略范围时仍扫描全部规则。
+
+`scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
 
 `diskmap --allocated` 会额外读取 NTFS 文件数据的分配空间，并报告无法测量的文件。目录树、文件类型和大文件排名按逻辑大小计算。
 
@@ -202,5 +222,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.4.1
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.5.0
 ```

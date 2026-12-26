@@ -19,8 +19,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "scope": {
                         "type": "string",
-                        "enum": ["all", "developer"],
-                        "description": "Restrict scanning and rule previews to recognized developer tool caches with developer. Defaults to all."
+                        "enum": ["all", "developer", "apps"],
+                        "description": "Use developer for tool caches or apps for application cleanup. Apps scans also include a read-only package inventory excluded from cleanup totals. Defaults to all."
                     },
                     "rule_id": {
                         "type": "string",

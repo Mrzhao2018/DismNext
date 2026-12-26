@@ -70,6 +70,15 @@ pub struct StartupTargetInspection {
     pub company: Option<String>,
 }
 
+pub(crate) fn is_microsoft_signed(path: &Path) -> bool {
+    let Some(path) = path.to_str() else {
+        return false;
+    };
+    let inspection = inspect_launch_file(path.to_owned());
+    matches!(inspection.signature, StartupSignature::Valid)
+        && inspection.signer.as_deref() == Some("Microsoft Corporation")
+}
+
 impl StartupTargetInspection {
     fn without_signature(path: Option<String>, signature: StartupSignature) -> Self {
         Self {

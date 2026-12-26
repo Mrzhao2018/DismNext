@@ -51,4 +51,21 @@ describe('desktop API session', () => {
     await expect(api.getSysInfo()).rejects.toThrow('Reopen the window');
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it('sends the apps scope through scanning, simulation and review and only the plan ID for confirmation', async () => {
+    const { fetch } = mockSession('', token);
+    fetch.mockImplementation(() => Promise.resolve(Response.json({})));
+    const { api } = await import('./api');
+    const ids = ['cache', 'installer'];
+    await api.startScan({ kind: 'cleanup_rules', scope: 'apps' });
+    await api.simulateCleanup(ids, 'apps');
+    await api.reviewCleanup(ids, 'apps');
+    await api.confirmCleanup('reviewed-apps');
+    expect(fetch.mock.calls.map(([path, options]) => [path, JSON.parse(options.body)])).toEqual([
+      ['/api/scans/start', { kind: 'cleanup_rules', scope: 'apps' }],
+      ['/api/cleanup/execute', { rule_ids: ids, dry_run: true, scope: 'apps' }],
+      ['/api/cleanup/review', { rule_ids: ids, scope: 'apps' }],
+      ['/api/cleanup/confirm', { plan_id: 'reviewed-apps' }],
+    ]);
+  });
 });

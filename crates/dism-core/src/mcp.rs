@@ -1,4 +1,4 @@
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, CleanupScope};
 use crate::cleaner::{
     execute_cleanup, scan_all_with_progress, scan_rule_preview, CleanupLease,
     CleanupReviewUnavailable, CleanupReviews, ReviewedCleanup, CLEANUP_REVIEW_TTL,
@@ -209,15 +209,22 @@ fn dispatch_tool_call(
                 let res = scan_rule_preview(rule, &sys);
                 Ok(serde_json::to_value(res)?)
             } else {
+                let inventory = (scope == CleanupScope::Apps)
+                    .then(|| crate::cleaner::scan_application_inventory(progress))
+                    .transpose()?;
                 let scan = scan_all_with_progress(&rules, &sys, progress)?;
-                Ok(json!({
+                let mut result = json!({
                     "applicable_rule_count": scan.items.len(),
                     "total_cleanable_bytes": scan.summary.cleanable_bytes,
                     "recommended_bytes": crate::report::recommended_cleanup_bytes(&scan),
                     "total_skipped_locked_bytes": scan.summary.skipped_locked_bytes,
                     "total_skipped_protected_bytes": scan.summary.skipped_protected_bytes,
                     "rules": scan.items
-                }))
+                });
+                if let Some(inventory) = inventory {
+                    result["inventory"] = serde_json::to_value(inventory)?;
+                }
+                Ok(result)
             }
         }
         "dismnext_execute_cleanup" | "dismnext_review_cleanup" => {

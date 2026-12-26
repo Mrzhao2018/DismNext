@@ -1,8 +1,9 @@
 import {
-  calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, isDeveloperCacheRule,
-  isRecommendedRule, measureSystemDiskChange, scopeSelection,
+  calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, type CleanupSelections,
+  isRecommendedRule, measureSystemDiskChange, scopeForRule, scopeSelection,
 } from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
+import { PackageInventoryButton } from './PackageInventoryButton';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -28,6 +29,7 @@ import {
 } from '@fluentui/react-components';
 import {
   Add20Regular,
+  Apps20Regular,
   Broom24Regular,
   CheckmarkCircle16Regular,
   Code20Regular,
@@ -44,7 +46,9 @@ import {
   CleanupRuleEntry,
   CleanupScanResult,
   CleanupScanSummary,
+  CleanupScope,
   Lang,
+  PackageInventory,
   SystemInfo,
   api,
   formatBytes,
@@ -53,18 +57,19 @@ import {
 
 interface Props {
   visible: boolean;
-  developerMode: boolean;
-  onDeveloperModeChange: (developer: boolean) => void;
+  scope: CleanupScope;
+  onScopeChange: (scope: CleanupScope) => void;
   requestedRule?: string | null;
   onRuleOpened?: (id: null) => void;
   lang: Lang;
   entries: CleanupRuleEntry[];
   summary: CleanupScanSummary | null;
+  inventory?: PackageInventory;
   recommendedBytes: number | null;
   scanning: boolean;
   onScan: () => Promise<void>;
   onEntriesUpdated?: (items: CleanupRuleEntry[]) => void;
-  onExecuted: (system: SystemInfo) => void;
+  onExecuted: (system: SystemInfo) => Promise<void>;
   onSystemTaskDone?: (sys: SystemInfo) => Promise<void> | void;
 }
 
@@ -112,7 +117,7 @@ const useStyles = makeStyles({
     columnGap: '16px',
     rowGap: '4px',
   },
-  developerInfo: {
+  scopeInfo: {
     display: 'flex',
     flexDirection: 'column',
     gap: '4px',
@@ -358,27 +363,23 @@ const CleanupDetails: React.FC<{
   );
 };
 
-// Keep checkbox choices outside the keyed view. A mode change resets its
-// previews, search, dialogs and requests, while ordinary selections survive.
+// Switching scopes resets previews, search, dialogs and requests. Checkbox
+// choices are stored separately and tied to the scan for each manual scope.
 export const SpaceRecycleView: React.FC<Props> = (props) => {
-  const { developerMode, summary } = props;
-  const [generalIds, setGeneralIds] = useState<Set<string>>();
-  const [developerSelection, setDeveloperSelection] = useState<{
-    ids: Set<string>; summary: CleanupScanSummary | null;
-  }>();
-  const entries = useMemo(() => developerMode
-    ? props.entries.filter(({ rule }) => isDeveloperCacheRule(rule))
-    : props.entries, [developerMode, props.entries]);
-  const selectedIds = useMemo(() =>
-    scopeSelection(developerMode, entries, summary, generalIds, developerSelection),
-  [developerMode, developerSelection, entries, generalIds, summary]);
+  const { scope, summary } = props;
+  const [selections, setSelections] = useState<CleanupSelections>({});
+  const entries = useMemo(() => scope === 'all'
+    ? props.entries
+    : props.entries.filter(({ rule }) => scopeForRule(rule) === scope), [scope, props.entries]);
+  const selectedIds = useMemo(() => scopeSelection(scope, entries, summary, selections),
+    [scope, entries, summary, selections]);
 
   return <CleanupWorkspace
-    key={developerMode ? 'developer' : 'general'}
+    key={scope}
     {...props}
     entries={entries}
     selectedIds={selectedIds}
-    setSelectedIds={developerMode ? (ids) => setDeveloperSelection({ ids, summary }) : setGeneralIds}
+    setSelectedIds={(ids) => setSelections((prev) => ({ ...prev, [scope]: { ids, summary } }))}
   />;
 };
 
@@ -387,8 +388,8 @@ const CleanupWorkspace: React.FC<Props & {
   setSelectedIds: (ids: Set<string>) => void;
 }> = ({
   visible,
-  developerMode,
-  onDeveloperModeChange,
+  scope,
+  onScopeChange,
   selectedIds,
   setSelectedIds,
   requestedRule,
@@ -396,6 +397,7 @@ const CleanupWorkspace: React.FC<Props & {
   lang,
   entries,
   summary,
+  inventory,
   recommendedBytes,
   scanning,
   onScan,
@@ -405,6 +407,7 @@ const CleanupWorkspace: React.FC<Props & {
 }) => {
   const { active: activeMaintenance, run: runMaintenance } = useMaintenance();
   const styles = useStyles();
+  const manual = scope !== 'all';
   const [search, setSearch] = useState('');
   const deferredSearch = React.useDeferredValue(search);
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
@@ -488,8 +491,8 @@ const CleanupWorkspace: React.FC<Props & {
   }, [entries, activeId, previewItem]);
 
   const selectedEntries = useMemo(
-    () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, developerMode, summary)),
-    [entries, selectedIds, developerMode, summary]
+    () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, scope, summary)),
+    [entries, selectedIds, scope, summary]
   );
 
   const selectedBytes = useMemo(
@@ -506,10 +509,30 @@ const CleanupWorkspace: React.FC<Props & {
 
   const failedCount = lastReport?.outcomes.reduce((count, row) => count + row.failed_files, 0) ?? 0;
   const zh = lang === 'zh';
-  const developerPending = developerMode && !summary;
+  const labels = {
+    all: {
+      scan: zh ? '一键扫描垃圾' : 'Scan Space',
+      search: zh ? '搜索清理规则…' : 'Search cleanup rules…',
+      candidates: zh ? '全部候选' : 'All candidates',
+      review: zh ? '核对本次清理' : 'Review Cleanup',
+    },
+    developer: {
+      scan: zh ? '扫描开发缓存' : 'Scan developer caches',
+      search: zh ? '搜索开发工具…' : 'Search tools…',
+      candidates: zh ? '开发缓存候选' : 'Developer cache candidates',
+      review: zh ? '核对开发缓存清理' : 'Review developer cache cleanup',
+    },
+    apps: {
+      scan: zh ? '扫描应用缓存与安装包' : 'Scan app caches and installers',
+      search: zh ? '搜索应用…' : 'Search apps…',
+      candidates: zh ? '应用清理候选' : 'App cleanup candidates',
+      review: zh ? '核对应用深度清理' : 'Review deep app cleanup',
+    },
+  }[scope];
+  const pending = manual && !summary;
   const busy = scanning || cleanupPhase !== null;
-  const developerHits = developerMode && summary
-    ? entries.filter((entry) => canSelectRule(entry, true, summary)).length
+  const hits = manual && summary
+    ? entries.filter((entry) => canSelectRule(entry, scope, summary)).length
     : 0;
 
   const toggleSelect = (id: string) => {
@@ -521,7 +544,7 @@ const CleanupWorkspace: React.FC<Props & {
 
   const applyPreset = (mode: 'recommended' | 'standard' | 'none') => {
     const next = new Set<string>();
-    if (!developerMode && mode !== 'none') {
+    if (!manual && mode !== 'none') {
       entries.forEach((e) => {
         if (e.rule.is_system_task) return;
         if (mode === 'recommended' && isRecommendedRule(e.rule)) next.add(e.rule.id);
@@ -538,8 +561,8 @@ const CleanupWorkspace: React.FC<Props & {
     setPreviewLoading(false);
     setActiveId(entry.rule.id);
     // Allow a read-only preview from Space changes before a scoped scan.
-    // A single preview never enables the developer checkboxes.
-    if (developerMode ? !summary : !entry.scanned || entry.rule.preview_files.length === 0) {
+    // A single preview never enables the manual checkboxes.
+    if (manual ? !summary : !entry.scanned || entry.rule.preview_files.length === 0) {
       const controller = new AbortController();
       previewRequest.current = controller;
       setPreviewLoading(true);
@@ -555,7 +578,7 @@ const CleanupWorkspace: React.FC<Props & {
         }
       }
     }
-  }, [developerMode, summary]);
+  }, [manual, summary]);
 
   const requestedRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -565,8 +588,8 @@ const CleanupWorkspace: React.FC<Props & {
     setGroupFilter('ALL');
     if (deferredSearch || groupFilter !== 'ALL') return;
     const entry = entries.find(({ rule }) => rule.id === requestedRule);
-    if (!entry && developerMode) {
-      onDeveloperModeChange(false);
+    if (!entry && manual) {
+      onScopeChange('all');
       return;
     }
     if (entry) {
@@ -577,11 +600,10 @@ const CleanupWorkspace: React.FC<Props & {
     }
     onRuleOpened?.(null);
   }, [visible, requestedRule, deferredSearch, groupFilter, entries, handleSelectRow, lang, onRuleOpened,
-    developerMode, onDeveloperModeChange]);
+    manual, onScopeChange]);
 
   const runCleanup = async (action: 'preview' | 'simulate' | 'execute') => {
     const ids = selectedEntries.map(({ rule }) => rule.id);
-    const scope = developerMode ? 'developer' : 'all';
     const planId = confirmation?.plan_id;
     if (!visible || scanning || cleanupPhase || ids.length === 0) return;
     if (action === 'execute' && (!planId || !reviewGuard.consume(planId))) return;
@@ -604,7 +626,7 @@ const CleanupWorkspace: React.FC<Props & {
         setPreviewItem(null);
         setLastResult({ report, diskChange: measureSystemDiskChange(before, system.system_disk) });
         setReportOpen(true);
-        onExecuted(system);
+        await onExecuted(system);
       } else {
         const { report } = await api.simulateCleanup(ids, scope);
         setLastResult({ report, diskChange: null });
@@ -626,7 +648,7 @@ const CleanupWorkspace: React.FC<Props & {
   };
 
   const handleRunSystemTask = async (taskId: string) => {
-    if (developerMode) return;
+    if (manual) return;
     setPendingSysTask(null);
     setTaskRunning(taskId);
     setErrorMsg(null);
@@ -783,22 +805,27 @@ const CleanupWorkspace: React.FC<Props & {
   return (
     <div className={styles.root}>
       <div className={styles.scope}>
-        <TabList size="small" selectedValue={developerMode ? 'developer' : 'general'}
+        <TabList size="small" selectedValue={scope} style={{ flexWrap: 'wrap' }}
           aria-label={zh ? '清理范围' : 'Cleanup scope'}
-          onTabSelect={(_, data) => onDeveloperModeChange(data.value === 'developer')}>
-          <Tab value="general" disabled={busy} icon={<Broom24Regular />}>
+          onTabSelect={(_, { value }) => {
+            if (value === 'all' || value === 'developer' || value === 'apps') onScopeChange(value);
+          }}>
+          <Tab value="all" disabled={busy} icon={<Broom24Regular />}>
             {zh ? '常规清理' : 'General cleanup'}
           </Tab>
           <Tab value="developer" disabled={busy} icon={<Code20Regular />}>
             {zh ? '开发环境' : 'Developer tools'}
           </Tab>
+          <Tab value="apps" disabled={busy} icon={<Apps20Regular />}>
+            {zh ? '应用深度清理' : 'Deep app cleanup'}
+          </Tab>
         </TabList>
-        {developerMode && (
+        {manual && (
           <Text size={200} weight="semibold">
-            {developerPending
-              ? (zh ? '先扫描开发缓存，再按工具手动勾选。' : 'Scan developer caches first, then select tools manually.')
-              : (zh ? `${developerHits} / ${entries.length} 条规则命中可清理缓存`
-                : `${developerHits} of ${entries.length} rules matched eligible files`)}
+            {pending
+              ? (zh ? '先扫描当前范围，再手动勾选。' : 'Scan this tab first, then select rules manually.')
+              : (zh ? `${hits} / ${entries.length} 条规则命中可清理文件`
+                : `${hits} of ${entries.length} rules matched eligible files`)}
           </Text>
         )}
       </div>
@@ -841,11 +868,9 @@ const CleanupWorkspace: React.FC<Props & {
             disabled={scanning || cleanupPhase !== null}
             onClick={() => onScan()}
           >
-            {scanning ? (zh ? '正在扫描…' : 'Scanning…')
-              : developerMode ? (zh ? '扫描开发缓存' : 'Scan developer caches')
-              : (zh ? '一键扫描垃圾' : 'Scan Space')}
+            {scanning ? (zh ? '正在扫描…' : 'Scanning…') : labels.scan}
           </Button>
-          {!developerMode && <>
+          {!manual && <>
             <Button disabled={busy} size="small" onClick={() => applyPreset('recommended')}>
               {lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'}
             </Button>
@@ -856,7 +881,7 @@ const CleanupWorkspace: React.FC<Props & {
           <Button disabled={busy || selectedEntries.length === 0} size="small" appearance="subtle" onClick={() => applyPreset('none')}>
             {lang === 'zh' ? '取消全选' : 'Clear'}
           </Button>
-          {!developerMode && <Button
+          {!manual && <Button
             size="small"
             appearance="outline"
             icon={<Add20Regular />}
@@ -873,8 +898,7 @@ const CleanupWorkspace: React.FC<Props & {
         <div className={styles.toolbarRight}>
           <Input
             contentBefore={<Search20Regular />}
-            placeholder={developerMode ? (zh ? '搜索开发工具…' : 'Search tools…')
-              : (zh ? '搜索清理规则...' : 'Search cleanup rules...')}
+            placeholder={labels.search}
             value={search}
             onChange={(_, d) => setSearch(d.value)}
             style={{ width: 220 }}
@@ -882,8 +906,18 @@ const CleanupWorkspace: React.FC<Props & {
         </div>
       </div>
 
-      {developerMode ? (
-        <div className={styles.developerInfo}>
+      {scope === 'apps' && (
+        <div className={styles.scope}>
+          <Text size={200} style={{ flex: '1 1 320px', color: tokens.colorNeutralForeground2 }}>
+            {zh
+              ? '仅清理至少 7 天未修改的应用缓存，以及至少 30 天未修改且版本低于已安装版本的 PowerToys 安装包。'
+              : 'Eligible app caches must be unchanged for 7 days. PowerToys installers must be unchanged for 30 days and older than the installed version.'}
+          </Text>
+          {visible && <PackageInventoryButton lang={lang} inventory={inventory} scanned={!!summary} />}
+        </div>
+      )}
+      {scope === 'developer' && (
+        <div className={styles.scopeInfo}>
           <Text size={200}>
             {zh
               ? '仅处理至少 7 天未修改的已识别缓存。清理后可能需要重新下载依赖或编译，离线构建可能失败。'
@@ -903,7 +937,8 @@ const CleanupWorkspace: React.FC<Props & {
             </Text>
           </details>
         </div>
-      ) : <div className={styles.pills}>
+      )}
+      {scope === 'all' && <div className={styles.pills}>
         <Button
           size="small"
           appearance={groupFilter === 'ALL' ? 'primary' : 'outline'}
@@ -927,13 +962,13 @@ const CleanupWorkspace: React.FC<Props & {
         <div className={styles.listCard}>
           <div className={styles.listScroll}>
             {filtered.length === 0 && <Text className={styles.empty}>
-              {developerMode && entries.length === 0
-                ? (zh ? '当前未发现适用的开发缓存规则，可重新扫描。' : 'No developer cache rules apply. Try scanning again.')
+              {manual && entries.length === 0
+                ? (zh ? '当前范围没有适用的规则，可重新扫描。' : 'No rules apply in this tab. Try scanning again.')
                 : (zh ? '没有与当前筛选条件匹配的规则。' : 'No rules match the current filters.')}
             </Text>}
             {filtered.map((entry) => {
               const r = entry.rule;
-              const selectable = canSelectRule(entry, developerMode, summary);
+              const selectable = canSelectRule(entry, scope, summary);
               const isSelected = selectable && selectedIds.has(r.id);
               const isActive = activeId === r.id;
               return (
@@ -953,7 +988,7 @@ const CleanupWorkspace: React.FC<Props & {
                     />
                     <div className={styles.rowTitleWrap}>
                       <div className={styles.rowTitleLine}>
-                        <Text weight="semibold" truncate={!developerMode}>
+                        <Text weight="semibold" truncate={!manual}>
                           {pickText(r.name, lang)}
                         </Text>
                         {r.source === 'win11-modern' && (
@@ -974,15 +1009,15 @@ const CleanupWorkspace: React.FC<Props & {
                         )}
                       </div>
                       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }} truncate title={pickText(r.description, lang)}>
-                        {developerMode
-                          ? (!entry.scanned || developerPending ? pendingScan
+                        {manual
+                          ? (!entry.scanned || pending ? pendingScan
                             : (zh ? `${r.cleanable_count} 个可清理文件` : `${r.cleanable_count} eligible ${r.cleanable_count === 1 ? 'file' : 'files'}`))
                           : `${pickText(r.group, lang)} · ${pickText(r.description, lang)}`}
                       </Text>
                     </div>
                   </div>
                   <div className={styles.rowMetrics}>
-                    {!developerPending && (r.skipped_locked_count > 0 || r.skipped_protected_count > 0) && (
+                    {!pending && (r.skipped_locked_count > 0 || r.skipped_protected_count > 0) && (
                       <Tooltip
                         content={
                           lang === 'zh'
@@ -1007,7 +1042,7 @@ const CleanupWorkspace: React.FC<Props & {
                             : tokens.colorNeutralForeground3,
                       }}
                     >
-                      {entry.scanned && !developerPending ? formatBytes(r.cleanable_bytes) : '—'}
+                      {entry.scanned && !pending ? formatBytes(r.cleanable_bytes) : '—'}
                     </Text>
                   </div>
                 </div>
@@ -1024,7 +1059,7 @@ const CleanupWorkspace: React.FC<Props & {
                   {pickText(activeEntry.name, lang)}
                 </Text>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {!developerMode && activeEntry.source === 'custom' && (
+                  {!manual && activeEntry.source === 'custom' && (
                     <Button
                       size="small"
                       appearance="subtle"
@@ -1060,7 +1095,7 @@ const CleanupWorkspace: React.FC<Props & {
                   </MessageBarBody>
                 </MessageBar>
               )}
-              {!developerMode && activeEntry.system_task_hint && (
+              {!manual && activeEntry.system_task_hint && (
                 <MessageBar intent="info" style={{ flexShrink: 0 }}>
                   <MessageBarBody>
                     {pickText(activeEntry.system_task_hint, lang)}
@@ -1068,7 +1103,7 @@ const CleanupWorkspace: React.FC<Props & {
                 </MessageBar>
               )}
 
-              {!developerMode && activeEntry.system_task_proc && (
+              {!manual && activeEntry.system_task_proc && (
                 <div
                   style={{
                     display: 'flex',
@@ -1139,9 +1174,9 @@ const CleanupWorkspace: React.FC<Props & {
                 </div>
               )}
 
-              {developerPending && !previewItem && !previewLoading ? (
+              {pending && !previewItem && !previewLoading ? (
                 <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                  {zh ? '点击规则可单独预览。扫描开发缓存后可手动勾选。' : 'Select a rule to preview it. Scan developer caches to enable selection.'}
+                  {zh ? '点击规则可单独预览。扫描当前范围后可手动勾选。' : 'Click a rule to preview it. Scan this tab to enable selection.'}
                 </Text>
               ) : <>
               <div
@@ -1255,7 +1290,7 @@ const CleanupWorkspace: React.FC<Props & {
                               <Badge size="small" appearance="tint" color={lp.is_critical ? 'warning' : 'brand'}>
                                 {lp.app_name} (PID {lp.pid})
                               </Badge>
-                              {!developerMode && !lp.is_critical && (
+                              {!manual && !lp.is_critical && (
                                 <Button
                                   size="small"
                                   appearance="outline"
@@ -1288,9 +1323,8 @@ const CleanupWorkspace: React.FC<Props & {
       <div className={styles.footer}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div className={styles.reviewMetrics}>
-            <Text>{developerMode ? (zh ? '开发缓存候选' : 'Developer cache candidates')
-              : (zh ? '全部候选' : 'All candidates')} · {totalScanLabel}</Text>
-            {!developerMode && <Text>{zh ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>}
+            <Text>{labels.candidates} · {totalScanLabel}</Text>
+            {!manual && <Text>{zh ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>}
             <Text weight="bold" style={{ color: tokens.colorBrandForeground1 }}>
               {lang === 'zh'
                 ? `已勾选 ${selectedEntries.length} 项 · ${selectedLabel}`
@@ -1298,9 +1332,9 @@ const CleanupWorkspace: React.FC<Props & {
             </Text>
           </div>
           <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-            {developerMode
-              ? (zh ? '本次仅处理手动勾选的开发缓存，同一目标只计一次。'
-                : 'Only manually selected developer caches are included. Shared targets are counted once.')
+            {manual
+              ? (zh ? '仅处理本页手动勾选的项目，同一目标只计一次。'
+                : 'Only items selected in this tab are included. Shared targets are counted once.')
               : lang === 'zh'
               ? '每组按各盘合计，同一目标只计一次。推荐项不含系统任务。'
               : 'Each total counts targets once across drives. Recommendations exclude system tasks.'}
@@ -1337,8 +1371,7 @@ const CleanupWorkspace: React.FC<Props & {
         <DialogSurface style={{ maxWidth: 720 }}>
           <DialogBody>
             <DialogTitle>
-              {developerMode ? (zh ? '核对开发缓存清理' : 'Review developer cache cleanup')
-                : (zh ? '核对本次清理' : 'Review Cleanup')}
+              {labels.review}
             </DialogTitle>
             <DialogContent>
               <Text>
@@ -1420,7 +1453,7 @@ const CleanupWorkspace: React.FC<Props & {
       </Dialog>
 
       <Dialog
-        open={visible && !developerMode && Boolean(pendingSysTask)}
+        open={visible && !manual && Boolean(pendingSysTask)}
         onOpenChange={(_, d) => {
           if (!d.open) setPendingSysTask(null);
         }}
@@ -1446,7 +1479,7 @@ const CleanupWorkspace: React.FC<Props & {
         </DialogSurface>
       </Dialog>
 
-      <Dialog open={visible && !developerMode && customModalOpen} onOpenChange={(_, d) => setCustomModalOpen(d.open)}>
+      <Dialog open={visible && !manual && customModalOpen} onOpenChange={(_, d) => setCustomModalOpen(d.open)}>
         <DialogSurface style={{ maxWidth: 640 }}>
           <DialogBody>
             <DialogTitle>

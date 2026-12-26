@@ -49,6 +49,9 @@ enum Commands {
         /// Only inspect recognized developer tool caches
         #[arg(long)]
         developer: bool,
+        /// Inspect application caches, old downloads and read-only update inventory
+        #[arg(long, conflicts_with = "developer")]
+        apps: bool,
         #[arg(long)]
         json: bool,
     },
@@ -275,18 +278,40 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Commands::Scan { json, developer } => {
+        Commands::Scan {
+            json,
+            developer,
+            apps,
+        } => {
             use dism_core::catalog::CleanupScope;
             let rules = catalog.scoped_rules(if developer {
                 CleanupScope::Developer
+            } else if apps {
+                CleanupScope::Apps
             } else {
                 CleanupScope::All
             });
-            if json {
+            if json && !apps {
                 let results = scan_all(&rules, &sys);
                 println!("{}", serde_json::to_string_pretty(&results)?);
             } else {
+                let inventory = apps
+                    .then(|| {
+                        dism_core::cleaner::scan_application_inventory(
+                            &dism_core::scan_progress::ScanProgress::default(),
+                        )
+                    })
+                    .transpose()?;
                 let scan = scan_all_with_summary(&rules, &sys);
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "rules": scan.items, "summary": scan.summary, "inventory": inventory
+                        }))?
+                    );
+                    return Ok(());
+                }
                 println!(
                     "{:<10} {:<4} {:>12} {:>8} {:>8}  Name",
                     "ID", "Lv", "Candidates", "Locked", "Prot"
@@ -314,6 +339,23 @@ fn main() -> Result<()> {
                     fmt_bytes(scan.summary.skipped_locked_bytes),
                     fmt_bytes(scan.summary.skipped_protected_bytes)
                 );
+                if let Some(inventory) = inventory {
+                    println!("\nUpdate packages (read-only, excluded from candidates)");
+                    for pkg in inventory.items {
+                        println!(
+                            "  {:>12} {:?} {:?}  package {} / installed {}  {}",
+                            fmt_bytes(pkg.usage.size_bytes),
+                            pkg.kind,
+                            pkg.status,
+                            pkg.package_version.as_deref().unwrap_or("?"),
+                            pkg.installed_version.as_deref().unwrap_or("?"),
+                            pkg.path.display()
+                        );
+                    }
+                    if inventory.partial {
+                        println!("Some package locations could not be inspected.");
+                    }
+                }
             }
         }
         Commands::Preview { rule_id, json } => {

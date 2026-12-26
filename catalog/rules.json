@@ -7917,6 +7917,50 @@
           "restart": null
         }
       ]
+    },
+    {
+      "id": "clean-105",
+      "name": {
+        "zh": "PowerToys 旧版安装包",
+        "en": "Older PowerToys installers"
+      },
+      "group": {
+        "zh": "应用安装包",
+        "en": "Application installers"
+      },
+      "description": {
+        "zh": "仅清理当前用户 PowerToys 更新目录中至少 30 天未修改、已核对产品信息且低于本机已安装版本的安装包。",
+        "en": "Removes verified per-user PowerToys downloads older than the installed version and unchanged for at least 30 days."
+      },
+      "warning": {
+        "zh": "请先退出 PowerToys 并结束更新。清理后如需降级，可能需要重新下载安装包。",
+        "en": "Quit PowerToys and finish any updates first. Downgrading later may require downloading the installer again."
+      },
+      "level": 1,
+      "work": null,
+      "source": "app-installer",
+      "scans": [
+        {
+          "work": 1,
+          "scan_type": null,
+          "name_override": null,
+          "description_override": null,
+          "warning_override": null,
+          "applicable": {
+            "type": "FileExist",
+            "file_path": "%LOCALAPPDATA%\\Microsoft\\PowerToys\\Updates",
+            "wow64": null
+          },
+          "named_applicables": {},
+          "actions": [
+            {
+              "type": "PowerToysDownload"
+            }
+          ],
+          "rescan": false,
+          "restart": null
+        }
+      ]
     }
   ],
   "optimization_groups": [

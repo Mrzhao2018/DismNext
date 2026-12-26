@@ -88,11 +88,23 @@ pub enum CleanupScope {
     #[default]
     All,
     Developer,
+    Apps,
+}
+
+impl CleanupScope {
+    fn includes(self, rule: &CleanupRule) -> bool {
+        match self {
+            Self::All => true,
+            Self::Developer => rule.source == "developer-cache",
+            Self::Apps => matches!(rule.source.as_str(), "app-cache" | "app-installer"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Action {
+    PowerToysDownload,
     DeveloperCache {
         tool: DeveloperCache,
     },
@@ -258,11 +270,12 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn validate_cleanup_selection(&self, scope: CleanupScope, ids: &[String]) -> Result<()> {
-        if scope == CleanupScope::Developer {
+        if scope != CleanupScope::All {
+            let mut seen = HashSet::new();
             ensure!(
-                !ids.is_empty() && ids.iter().all(|id| self.cleanup_rules.iter().any(|r|
-                    r.id == *id && r.source == "developer-cache")),
-                "开发环境专项只能选择内置开发缓存规则。 / Select only developer cache rules in this scope."
+                !ids.is_empty() && ids.iter().all(|id| seen.insert(id) &&
+                    self.cleanup_rules.iter().any(|r| r.id == *id && scope.includes(r))),
+                "请选择当前专项内的规则，且不要重复选择。 / Select distinct rules from the current cleanup scope."
             );
         }
         Ok(())
@@ -271,10 +284,10 @@ impl Catalog {
     pub fn scoped_rules(&self, scope: CleanupScope) -> std::borrow::Cow<'_, [CleanupRule]> {
         match scope {
             CleanupScope::All => std::borrow::Cow::Borrowed(&self.cleanup_rules),
-            CleanupScope::Developer => std::borrow::Cow::Owned(
+            CleanupScope::Developer | CleanupScope::Apps => std::borrow::Cow::Owned(
                 self.cleanup_rules
                     .iter()
-                    .filter(|rule| rule.source == "developer-cache")
+                    .filter(|rule| scope.includes(rule))
                     .cloned()
                     .collect(),
             ),
@@ -653,11 +666,30 @@ fn validate_catalog_baseline(catalog: &Catalog) -> Result<()> {
             "Duplicate or empty catalog ID: '{id}'"
         );
     }
-    // A scoped scan must never include a generic directory walk or a system
-    // task, even when loading an explicit alternative catalog.
+    // Restrict scoped scans to their known actions and roots, including
+    // when loading an explicit alternative catalog.
     for rule in &catalog.cleanup_rules {
         validate_app_cache_rule(rule)?;
         let actions = rule.scans.iter().flat_map(|scan| &scan.actions);
+        if rule.id == "clean-105"
+            || rule.source == "app-installer"
+            || actions
+                .clone()
+                .any(|a| matches!(a, Action::PowerToysDownload))
+        {
+            ensure!(
+                rule.id == "clean-105"
+                    && rule.source == "app-installer"
+                    && rule.level == 1
+                    && rule.scans.len() == 1
+                    && matches!(
+                        rule.scans[0].actions.as_slice(),
+                        [Action::PowerToysDownload]
+                    ),
+                "Expected only the manual PowerToys installer rule for {}",
+                rule.id
+            );
+        }
         if rule.source == "developer-cache"
             || actions
                 .clone()
@@ -789,6 +821,48 @@ mod tests {
     use crate::evaluator::has_balanced_inline_calls;
     use serde_json::Value;
     use std::collections::HashSet;
+
+    #[test]
+    fn apps_scope_has_only_the_reviewed_application_actions() {
+        let mut catalog = parse_embedded_catalog().unwrap();
+        let ids: Vec<_> = catalog
+            .scoped_rules(CleanupScope::Apps)
+            .iter()
+            .map(|r| r.id.clone())
+            .collect();
+        assert_eq!(
+            ids,
+            (98..=105)
+                .map(|n| format!("clean-{n:03}"))
+                .collect::<Vec<_>>()
+        );
+        catalog
+            .validate_cleanup_selection(CleanupScope::Apps, &ids)
+            .unwrap();
+        for invalid in [
+            vec![],
+            vec!["clean-099", "clean-099"],
+            vec!["clean-071", "clean-098"],
+            vec!["custom-test"],
+        ] {
+            assert!(catalog
+                .validate_cleanup_selection(
+                    CleanupScope::Apps,
+                    &invalid.into_iter().map(String::from).collect::<Vec<_>>()
+                )
+                .is_err());
+        }
+        let other = catalog.cleanup_rules[0].scans[0].actions[0].clone();
+        catalog
+            .cleanup_rules
+            .iter_mut()
+            .find(|r| r.id == "clean-105")
+            .unwrap()
+            .scans[0]
+            .actions
+            .push(other);
+        assert!(validate_catalog_baseline(&catalog).is_err());
+    }
 
     #[test]
     fn application_caches_are_manual_and_restricted_to_named_cache_folders() {

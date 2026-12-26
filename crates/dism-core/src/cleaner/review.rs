@@ -404,14 +404,31 @@ fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Resu
             "Unsafe cleanup target path",
         ));
     }
+    let installer_stamp = match &target.version_guard {
+        Some(guard) => guard.verified_installer(path)?,
+        None => None,
+    };
     let file = open_for_verification(path, directory, access, 0)?;
+    if target.modified_before.is_some() && !old_enough(&file.metadata()?, target.modified_before) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Target is now too recent",
+        ));
+    }
     if target.require_single_link && !single_link(&file) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Shared cache file",
         ));
     }
-    TargetStamp::read(&file, directory)
+    let stamp = TargetStamp::read(&file, directory)?;
+    if installer_stamp.is_some_and(|expected| expected != stamp) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Installer changed during review",
+        ));
+    }
+    Ok(stamp)
 }
 
 fn verify_target(

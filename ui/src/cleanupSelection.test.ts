@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CleanupReview, RuleCleanOutcome } from './api';
 import {
   calculateRecommendedBytes, calculateSelectedBytes, canSelectRule, createCleanupReviewGuard,
-  isDeveloperCacheRule, measureSystemDiskChange, scopeSelection,
+  measureSystemDiskChange, scopeForRule, scopeSelection,
 } from './cleanupSelection';
 
 const summary = {
@@ -54,36 +54,47 @@ it('does not infer a free space change from missing or incompatible measurements
   expect(measureSystemDiskChange(unavailable, unavailable)).toBeNull();
 });
 
-describe('developer cache cleanup', () => {
+describe('scoped cleanup', () => {
   const tool = {
     id: 'clean-071', source: 'developer-cache', level: 1, is_system_task: false,
     group: { zh: '开发者缓存', en: 'Developer Cache' }, cleanable_count: 3,
   };
   const ordinary = { ...tool, id: 'clean-042', level: 3, source: 'dismnext-core' };
-  const rules = [{ rule: tool }, { rule: ordinary }];
+  const cache = { ...tool, id: 'cache', source: 'app-cache' };
+  const installer = { ...cache, id: 'installer', source: 'app-installer' };
+  const rules = [tool, ordinary, cache, installer].map((rule) => ({ rule }));
 
-  it('requires dedicated source, completed scan and at least one hit', () => {
-    const entry = { rule: tool, scanned: true };
-    expect(canSelectRule(entry, true, summary)).toBe(true);
-    expect(canSelectRule(entry, true, null)).toBe(false);
-    expect(canSelectRule({ ...entry, scanned: false }, true, summary)).toBe(false);
-    expect(canSelectRule({ ...entry, rule: { ...tool, cleanable_count: 0 } }, true, summary)).toBe(false);
-    expect(isDeveloperCacheRule({ ...tool, source: 'win11-modern' })).toBe(false);
-    expect(canSelectRule({ ...entry, rule: ordinary }, true, summary)).toBe(false);
-    expect(canSelectRule({ ...entry, rule: { ...tool, is_system_task: true } }, true, summary)).toBe(false);
-    expect(canSelectRule({ rule: ordinary, scanned: false }, false, null)).toBe(true);
+  it.each([
+    ['developer', tool, 'apps'], ['apps', cache, 'developer'], ['apps', installer, 'developer'],
+  ] as const)('requires a matching %s source, completed scan and a hit', (scope, rule, other) => {
+    const entry = { rule, scanned: true };
+    expect(scopeForRule(rule)).toBe(scope);
+    expect(canSelectRule(entry, scope, summary)).toBe(true);
+    expect(canSelectRule(entry, other, summary)).toBe(false);
+    expect(canSelectRule(entry, scope, null)).toBe(false);
+    expect(canSelectRule({ ...entry, scanned: false }, scope, summary)).toBe(false);
+    expect(canSelectRule({ ...entry, rule: { ...rule, cleanable_count: 0 } }, scope, summary)).toBe(false);
+    expect(canSelectRule({ ...entry, rule: ordinary }, scope, summary)).toBe(false);
+    expect(canSelectRule({ ...entry, rule: { ...rule, is_system_task: true } }, scope, summary)).toBe(false);
+    expect(canSelectRule({ rule, scanned: false }, 'all', null)).toBe(true);
+    expect(canSelectRule({ rule: ordinary, scanned: false }, 'all', null)).toBe(true);
   });
 
-  it('keeps normal choices separate, starts empty and resets developer choices after a rescan', () => {
-    const general = new Set([ordinary.id, tool.id]);
-    const manual = { ids: new Set([tool.id]), summary };
-    expect(scopeSelection(false, rules, summary)).toEqual(new Set([ordinary.id]));
-    expect(scopeSelection(true, rules, summary, general)).toEqual(new Set());
-    expect(scopeSelection(true, rules, summary, general, manual)).toEqual(new Set([tool.id]));
-    expect(scopeSelection(false, rules, summary, general, manual)).toEqual(general);
-    expect(scopeSelection(true, rules, { ...summary }, general, manual)).toEqual(new Set());
-    expect(scopeSelection(true, rules, null, general, manual)).toEqual(new Set());
-    expect(scopeSelection(false, rules, summary, new Set(), manual)).toEqual(new Set());
+  it('isolates three sets of choices and resets scanned selections when their scope is invalidated', () => {
+    const selections = {
+      all: { ids: new Set([ordinary.id, tool.id, installer.id]), summary },
+      developer: { ids: new Set([tool.id]), summary },
+      apps: { ids: new Set([cache.id]), summary },
+    };
+    expect(scopeSelection('all', rules, summary, {})).toEqual(new Set([ordinary.id]));
+    expect(scopeSelection('all', rules, null, selections)).toEqual(selections.all.ids);
+    expect(scopeSelection('all', rules, summary, { all: { ids: new Set(), summary } })).toEqual(new Set());
+    for (const scope of ['developer', 'apps'] as const) {
+      expect(scopeSelection(scope, rules, summary, { all: selections.all })).toEqual(new Set());
+      expect(scopeSelection(scope, rules, summary, selections)).toEqual(selections[scope].ids);
+      expect(scopeSelection(scope, rules, { ...summary }, selections)).toEqual(new Set());
+      expect(scopeSelection(scope, rules, null, selections)).toEqual(new Set());
+    }
   });
 });
 

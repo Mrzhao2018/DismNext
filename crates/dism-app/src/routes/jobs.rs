@@ -4,7 +4,7 @@ use crate::state::AppState;
 use crate::state::MaintenanceGuard;
 use anyhow::Result;
 use dism_core::catalog::CleanupScope;
-use dism_core::cleaner::{scan_all_with_progress, CleanupLease};
+use dism_core::cleaner::{scan_all_with_progress, scan_application_inventory, CleanupLease};
 use dism_core::disk_history::DiskHistory;
 use dism_core::diskmap::{analyze_path_with_options, find_duplicate_files_with_progress};
 use dism_core::features::{list_optional_features, set_feature_enabled_with_progress};
@@ -139,6 +139,8 @@ pub(super) fn handle(
                     let started = Instant::now();
                     let sys = SystemInfo::collect();
                     let rules = app.catalog.read().unwrap().scoped_rules(scope).into_owned();
+                    let inventory = (scope == CleanupScope::Apps)
+                        .then(|| scan_application_inventory(progress)).transpose()?;
                     let results = scan_all_with_progress(&rules, &sys, progress)?;
                     if progress.is_cancelled() {
                         return Err(dism_core::scan_progress::ScanCancelled.into());
@@ -148,6 +150,9 @@ pub(super) fn handle(
                         CleanupScope::All => app.publish_cleanup_scan(results, started),
                         CleanupScope::Developer => serde_json::json!({
                             "items": results.items, "summary": results.summary
+                        }),
+                        CleanupScope::Apps => serde_json::json!({
+                            "items": results.items, "summary": results.summary, "inventory": inventory
                         }),
                     })
                 }

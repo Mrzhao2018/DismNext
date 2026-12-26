@@ -78,7 +78,23 @@ export interface CleanupScanResult {
   preview_files: PreviewFile[];
 }
 
-export type CleanupScope = 'all' | 'developer';
+export type CleanupScope = 'all' | 'developer' | 'apps';
+
+export interface PackageInventoryItem {
+  kind: 'nvidia_driver' | 'nvidia_app' | 'codex_runtime' | 'codex_update' | 'powertoys';
+  path: string;
+  size_bytes: number;
+  file_count: number;
+  package_version: string | null;
+  installed_version: string | null;
+  status: 'older' | 'current' | 'newer' | 'pending' | 'unknown';
+  modified_unix: number | null;
+}
+
+export interface PackageInventory {
+  items: PackageInventoryItem[];
+  partial: boolean;
+}
 
 export interface CleanupRuleEntry {
   scanned: boolean;
@@ -93,11 +109,13 @@ export interface CleanupScanSummary {
 export interface CleanupRulesPayload {
   items: CleanupRuleEntry[];
   summary: CleanupScanSummary | null;
+  inventory?: PackageInventory;
 }
 
 export interface CleanupScanPayload {
   items: CleanupScanResult[];
   summary: CleanupScanSummary;
+  inventory?: PackageInventory;
 }
 
 export interface CleanupTargetTotals {

@@ -29,11 +29,15 @@ const MAX_PREVIEW_FILES: usize = 100;
 
 mod custom_procs;
 pub(crate) mod developer;
+mod inventory;
 mod lease;
+mod package_versions;
+mod powertoys;
 mod review;
 mod versions;
 use custom_procs::handle_custom_proc;
 pub use custom_procs::{is_deferred_system_task_proc, scan_custom_proc_name};
+pub use inventory::{scan_application_inventory, ApplicationInventory};
 pub use lease::{CleanupBusy, CleanupLease};
 pub use review::{CleanupReviewUnavailable, CleanupReviews, ReviewedCleanup, CLEANUP_REVIEW_TTL};
 use versions::VersionGuard;
@@ -527,6 +531,13 @@ fn scan_rule_with_budget(
         .clone()
         .or_else(|| rule.warning.clone());
 
+    // A running browser can keep many small cache entries open. Match the
+    // review probe for all of them, including entries after the first page.
+    let probe_budget = if rule.source == "app-cache" {
+        usize::MAX
+    } else {
+        probe_budget
+    };
     let mut collected =
         collect_scan_targets(active_scan, sys, probe_budget, true, &rule.source, index);
     collected.files.trim_preview();
@@ -827,6 +838,17 @@ fn collect_scan_targets<'a>(
             break;
         }
         match action {
+            Action::PowerToysDownload => {
+                let Some(cutoff) = scan_time.checked_sub(powertoys::MIN_AGE) else {
+                    continue;
+                };
+                files.modified_before = Some(cutoff);
+                files.require_single_link = true;
+                powertoys::collect(sys, &mut files, &mut seen_paths, &mut probe_budget);
+                files.version_guard = None;
+                files.require_single_link = false;
+                files.modified_before = None;
+            }
             Action::DeveloperCache { tool } => {
                 let Some(cutoff) = scan_time.checked_sub(Duration::from_secs(7 * 86_400)) else {
                     continue;
@@ -1874,7 +1896,12 @@ mod tests {
             assert!(
                 matches!(
                     r.source.as_str(),
-                    "dismnext-core" | "win11-modern" | "developer-cache" | "app-cache" | "custom"
+                    "dismnext-core"
+                        | "win11-modern"
+                        | "developer-cache"
+                        | "app-cache"
+                        | "app-installer"
+                        | "custom"
                 ),
                 "Unexpected source '{}' on rule {}",
                 r.source,

@@ -598,6 +598,7 @@ pub fn execute_action(action: &Action) -> Result<()> {
         ),
         Action::FileCreateByZIP { path, .. } => exec_create_blank_ico(path),
         Action::General { .. }
+        | Action::PowerToysDownload
         | Action::DeveloperCache { .. }
         | Action::VersionedDirectory { .. }
         | Action::Custom { .. } => Ok(()),
