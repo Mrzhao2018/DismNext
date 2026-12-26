@@ -24,6 +24,17 @@ function mockSession(hash: string, remembered = '') {
 }
 
 describe('desktop API session', () => {
+  it('lets the native confirmation finish without changing the timeout for status checks', async () => {
+    const { fetch } = mockSession('', 'native-webview');
+    fetch.mockImplementation(() => Promise.resolve(Response.json({})));
+    const { api } = await import('./api');
+    await api.startMaintenance({ kind: 'feature', name: 'Sandbox', enabled: true }, 'Test', 'req');
+    await api.getActiveMaintenance();
+    expect(fetch.mock.calls[0][1].signal).toBeUndefined();
+    expect(fetch.mock.calls[0][1].headers['X-DismNext-Token']).toBe('native-webview');
+    expect(fetch.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('shares the launch exchange and retries after a transient failure', async () => {
     const { fetch, storage } = mockSession('#launch=one-time');
     fetch.mockRejectedValueOnce(new Error('offline'))

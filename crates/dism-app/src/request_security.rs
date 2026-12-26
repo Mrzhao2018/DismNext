@@ -103,6 +103,7 @@ pub fn verify_request(
     port: u16,
     dev_origin: bool,
     session_token: &str,
+    webview: Option<&crate::webview_tickets::WebViewTickets>,
 ) -> std::result::Result<(), &'static str> {
     if !header_value(req, "host").is_some_and(|host| is_allowed_host(host, port)) {
         return Err("Missing or untrusted Host header");
@@ -116,13 +117,18 @@ pub fn verify_request(
     {
         return Err("Untrusted Origin header");
     }
-    if req.method() == &Method::Options
-        || !path.starts_with("/api/")
-        || (req.method() == &Method::Post && path == SESSION_EXCHANGE_PATH)
-    {
+    if req.method() == &Method::Options || !path.starts_with("/api/") {
         return Ok(());
     }
-    if !token_matches(header_value(req, SESSION_HEADER), session_token) {
+    let presented = header_value(req, SESSION_HEADER);
+    // An administrator window has no reusable browser session or launch exchange.
+    let authorized = if let Some(tickets) = webview {
+        path != SESSION_EXCHANGE_PATH && tickets.take(presented, req.method().as_str(), req.url())
+    } else {
+        (req.method() == &Method::Post && path == SESSION_EXCHANGE_PATH)
+            || token_matches(presented, session_token)
+    };
+    if !authorized {
         return Err("Missing or invalid DismNext session token");
     }
     Ok(())
@@ -166,6 +172,35 @@ pub fn add_cors_headers<R: std::io::Read>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_window_rejects_session_credentials_and_replayed_tickets() {
+        let session = Session::new().unwrap();
+        let tickets = crate::webview_tickets::WebViewTickets::default();
+        let check = |method, path: &str, token: &str, native| {
+            let req = tiny_http::TestRequest::new()
+                .with_method(method)
+                .with_path(path)
+                .with_header(Header::from_bytes("Host", "127.0.0.1:9527").unwrap())
+                .with_header(Header::from_bytes(SESSION_HEADER, token).unwrap())
+                .into();
+            verify_request(&req, path, 9527, false, session.api_token(), native)
+        };
+        let path = "/api/sysinfo";
+        assert!(check(Method::Get, path, session.api_token(), None).is_ok());
+        assert!(check(Method::Get, path, session.api_token(), Some(&tickets)).is_err());
+        assert!(check(Method::Get, path, "native-webview", Some(&tickets)).is_err());
+        assert!(check(
+            Method::Post,
+            SESSION_EXCHANGE_PATH,
+            "launch",
+            Some(&tickets)
+        )
+        .is_err());
+        let token = tickets.issue("GET", path).unwrap();
+        assert!(check(Method::Get, path, &token, Some(&tickets)).is_ok());
+        assert!(check(Method::Get, path, &token, Some(&tickets)).is_err());
+    }
 
     #[test]
     fn browser_launch_can_be_exchanged_once() {

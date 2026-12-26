@@ -1,3 +1,4 @@
+use super::Request;
 use super::{read_json_body, unknown_endpoint};
 use crate::state::AppState;
 use anyhow::Result;
@@ -7,7 +8,7 @@ use dism_core::uninstaller::{
     scan_reviewable_app_leftovers, LeftoverRecycleTarget, UninstallState, Win32Uninstall,
 };
 use serde::Deserialize;
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 struct AppxRemoveReq {

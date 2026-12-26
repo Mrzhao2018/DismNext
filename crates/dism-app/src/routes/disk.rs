@@ -1,3 +1,4 @@
+use super::Request;
 use super::{read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanLane;
 use crate::state::AppState;
@@ -12,7 +13,7 @@ use dism_core::path_recycle::{recycle_reviewed_path, review_recycle_path, Recycl
 use dism_core::SystemInfo;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 struct ComparisonReq {

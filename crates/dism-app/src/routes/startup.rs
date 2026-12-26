@@ -1,3 +1,4 @@
+use super::Request;
 use super::{read_json_body, unknown_endpoint};
 use anyhow::Result;
 use dism_core::startup::{
@@ -5,7 +6,7 @@ use dism_core::startup::{
     set_scheduled_task_enabled, set_service_start_mode, set_startup_enabled,
 };
 use serde::Deserialize;
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 struct StartupInspectReq {

@@ -2,7 +2,7 @@ use crate::state::AppState;
 use anyhow::Result;
 use std::io::Read;
 use std::sync::Arc;
-use tiny_http::Request;
+use tiny_http::Method;
 
 mod applications;
 pub(crate) mod cleanup;
@@ -26,12 +26,36 @@ impl std::fmt::Display for HttpBodyTooLarge {
 
 impl std::error::Error for HttpBodyTooLarge {}
 
+// Buffer the request exactly once. Native consent and the typed route must
+// inspect the same bytes, with no second read or data supplied by the renderer.
+struct Request {
+    method: Method,
+    body: Vec<u8>,
+}
+
+impl Request {
+    fn method(&self) -> &Method {
+        &self.method
+    }
+}
+
 pub(crate) fn dispatch(
-    req: &mut Request,
+    http: &mut tiny_http::Request,
     path: &str,
     query: &str,
     state: &Arc<AppState>,
 ) -> Result<serde_json::Value> {
+    let method = http.method().clone();
+    let body = if method == Method::Post {
+        let bytes = read_http_body(http)?;
+        if state.webview.is_some() {
+            crate::admin_consent::confirm(path, &bytes)?;
+        }
+        bytes
+    } else {
+        Vec::new()
+    };
+    let req = &mut Request { method, body };
     let route = path
         .trim_start_matches("/api/")
         .split('/')
@@ -65,7 +89,7 @@ impl std::fmt::Display for UnknownEndpoint {
 
 impl std::error::Error for UnknownEndpoint {}
 
-pub(crate) fn read_json_body<T: serde::de::DeserializeOwned>(req: &mut Request) -> Result<T> {
+pub(crate) fn read_http_body(req: &mut tiny_http::Request) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     req.as_reader()
         .take(MAX_HTTP_BODY as u64 + 1)
@@ -73,7 +97,11 @@ pub(crate) fn read_json_body<T: serde::de::DeserializeOwned>(req: &mut Request) 
     if body.len() > MAX_HTTP_BODY {
         return Err(HttpBodyTooLarge.into());
     }
-    Ok(serde_json::from_slice(&body)?)
+    Ok(body)
+}
+
+fn read_json_body<T: serde::de::DeserializeOwned>(req: &Request) -> Result<T> {
+    Ok(serde_json::from_slice(&req.body)?)
 }
 
 fn parse_query_param(query: &str, key: &str) -> Option<String> {

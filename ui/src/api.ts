@@ -1074,7 +1074,8 @@ export const api = {
     }),
   startMaintenance: (request: MaintenanceRequest, title: string, request_id: string) => reqJson<{ id: number }>('/api/maintenance/start', {
     method: 'POST',
-    signal: AbortSignal.timeout(10_000),
+    // In the native administrator window the host waits for a user decision.
+    signal: getSessionState().token === 'native-webview' ? undefined : AbortSignal.timeout(10_000),
     body: JSON.stringify({ ...request, title, request_id }),
   }),
   getActiveMaintenance: () => reqJson<{ active: MaintenanceJob | null; recent: MaintenanceJob[] }>(

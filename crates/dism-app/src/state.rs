@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 pub(crate) struct AppState {
     pub(crate) port: u16,
     pub(crate) session: Session,
+    pub(crate) webview: Option<Arc<crate::webview_tickets::WebViewTickets>>,
     pub(crate) dev_origin: bool,
     pub(crate) catalog_path: Option<PathBuf>,
     pub(crate) catalog: RwLock<Catalog>,
@@ -32,6 +33,7 @@ const FULL_SCAN_TTL: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(crate) struct CleanupReviewSlot {
     pub(crate) reviews: CleanupReviews,
+    pub(crate) admin_summary: Option<(String, String)>,
     pub(crate) maintenance_active: bool,
 }
 
@@ -77,6 +79,7 @@ impl AppState {
         self.cleanup_operation.lock().unwrap_or_else(|poisoned| {
             let mut operation = poisoned.into_inner();
             operation.reviews.clear();
+            operation.admin_summary = None;
             self.cleanup_operation.clear_poison();
             operation
         })
@@ -100,6 +103,7 @@ impl AppState {
             Err(TryLockError::Poisoned(poisoned)) => {
                 let mut operation = poisoned.into_inner();
                 operation.reviews.clear();
+                operation.admin_summary = None;
                 self.cleanup_operation.clear_poison();
                 operation
             }
@@ -112,6 +116,7 @@ impl AppState {
 
     pub(crate) fn invalidate_cleanup(&self, operation: &mut CleanupReviewSlot) {
         operation.reviews.clear();
+        operation.admin_summary = None;
         self.scan_cache.write().unwrap().invalidate();
     }
 

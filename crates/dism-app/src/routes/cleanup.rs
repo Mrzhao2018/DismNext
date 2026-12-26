@@ -1,3 +1,4 @@
+use super::Request;
 use super::{parse_query_param, read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanLane;
 use crate::state::AppState;
@@ -12,7 +13,7 @@ use dism_core::report::{generate_localized_health_report, ReportLanguage};
 use dism_core::{Catalog, CustomRuleInput, SystemInfo};
 use serde::Deserialize;
 use std::{collections::HashMap, time::Instant};
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 struct ExecuteReq {
@@ -37,6 +38,43 @@ struct CleanupPlanReq {
 #[derive(Deserialize)]
 struct DeleteCustomRuleReq {
     rule_id: String,
+}
+
+fn admin_summary(report: &dism_core::cleaner::CleanupExecutionReport) -> String {
+    let mut permanent = 0;
+    let mut recycle = 0;
+    let mut drivers = 0;
+    let mut directories = 0;
+    let mut rules = Vec::new();
+    for outcome in &report.outcomes {
+        let actions = &outcome.actions;
+        permanent += actions.permanent_delete.count;
+        recycle += actions.recycle.count;
+        drivers += actions.remove_driver.count;
+        let dirs = outcome
+            .review
+            .as_ref()
+            .map_or(0, |review| review.directories);
+        directories += dirs;
+        if outcome.deleted_files > 0 || dirs > 0 {
+            let label = format!("{} · {}", outcome.id, outcome.name.zh);
+            rules.push(
+                label
+                    .chars()
+                    .filter(|c| {
+                        !c.is_control()
+                            && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                    })
+                    .take(120)
+                    .collect::<String>(),
+            );
+        }
+    }
+    let mut text = format!(
+        "永久删除 {permanent} 项，移入回收站 {recycle} 项，卸载驱动 {drivers} 项。\n另检查 {directories} 个目录，仅移除空目录。\n\n"
+    );
+    text.push_str(&rules.join("\n"));
+    text
 }
 
 pub(super) fn handle(
@@ -109,10 +147,26 @@ pub(super) fn handle(
             let mut operation = state.try_cleanup()?;
             let plan_id = (!report.outcomes.is_empty())
                 .then(|| operation.reviews.store(plan, Instant::now()));
+            operation.admin_summary = plan_id
+                .as_ref()
+                .filter(|_| state.webview.is_some())
+                .map(|id| (id.clone(), admin_summary(&report)));
             Ok(serde_json::json!({ "plan_id": plan_id, "report": report }))
         }
         (&Method::Post, "/api/cleanup/confirm") => {
             let payload: CleanupPlanReq = read_json_body(req)?;
+            if state.webview.is_some() {
+                // A browser may supply the plan ID, never the text in the trusted prompt.
+                // Recheck the ID and expiry after consent, without holding the cleanup lock.
+                let summary = state
+                    .try_cleanup()?
+                    .admin_summary
+                    .as_ref()
+                    .filter(|(id, _)| *id == payload.plan_id)
+                    .map(|(_, text)| text.clone())
+                    .ok_or(CleanupReviewUnavailable)?;
+                crate::admin_consent::ask("确认执行清理", &summary)?;
+            }
             let lease = CleanupLease::try_acquire()?;
             let plan = {
                 let mut operation = state.try_cleanup()?;
@@ -133,7 +187,13 @@ pub(super) fn handle(
         (&Method::Post, "/api/cleanup/discard-review") => {
             let payload: CleanupPlanReq = read_json_body(req)?;
             let mut operation = state.lock_cleanup();
-            operation.reviews.take(&payload.plan_id, Instant::now());
+            if operation
+                .reviews
+                .take(&payload.plan_id, Instant::now())
+                .is_some()
+            {
+                operation.admin_summary = None;
+            }
             Ok(serde_json::json!({ "ok": true }))
         }
         (&Method::Post, "/api/cleanup/custom/test") => {

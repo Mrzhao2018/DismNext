@@ -1,3 +1,4 @@
+use super::Request;
 use super::{parse_query_param, read_json_body, unknown_endpoint};
 use crate::scan_jobs::{JobLabel, ScanLane};
 use crate::state::AppState;
@@ -21,7 +22,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

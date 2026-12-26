@@ -1,4 +1,5 @@
 use super::jobs::{run_maintenance, MaintenanceRequest};
+use super::Request;
 use super::{read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanBusy;
 use crate::state::AppState;
@@ -12,7 +13,7 @@ use dism_core::SystemInfo;
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use tiny_http::{Method, Request};
+use tiny_http::Method;
 
 #[derive(Deserialize)]
 struct FeatureToggleReq {

@@ -50,7 +50,9 @@ cargo build --release --workspace --locked
 
 桌面端的提权按钮适用于内嵌界面和规则库。若需要在管理员会话使用外部规则库或界面，请确认文件可信后，从管理员终端直接启动并指定路径。
 
-管理员窗口使用系统安装的 Microsoft Edge WebView2 Runtime 和独立的受保护配置目录。再次启动同权限的桌面端会唤回已有窗口。
+管理员窗口使用系统安装的 Microsoft Edge WebView2 Runtime。v2.8.1 起，每次启动在系统的 ProgramData 下新建独立临时目录，让当前账户的 WebView2 能写入浏览数据。主程序退出时会尝试移除本次目录。再次启动同权限的桌面端会唤回已有窗口。
+
+管理员窗口只接受当前 Windows 账户及会话中的系统 WebView2 进程。宿主为页面请求分配短时、单次有效的凭证。执行清理、卸载和修改系统设置等操作时，还需在「DismNext · 管理员操作确认」原生窗口核对目标，默认选择「否」。若旧版启动时提示无法创建 `Program Files` 下的 `EBWebView` 数据目录，请退出旧版，改用 v2.8.1 或更新版本，无需修改系统目录权限。
 
 ## 能做什么
 
@@ -276,5 +278,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.8.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.8.1
 ```

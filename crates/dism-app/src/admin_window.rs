@@ -1,3 +1,4 @@
+use crate::webview_tickets::WebViewTickets;
 use anyhow::{anyhow, ensure, Context, Result};
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -7,14 +8,18 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
+#[path = "admin_profile.rs"]
+mod admin_profile;
+use admin_profile::AdminProfile;
 use std::thread::JoinHandle;
+use std::time::Duration;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler,
+    NewWindowRequestedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{w, Interface, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -30,42 +35,30 @@ use windows_sys::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 const ACTIVATE: u32 = WM_APP + 1;
 const REPARSE_POINT: u32 = 0x400;
-const HIGH_INTEGRITY: u32 = 0x3000;
-const PROFILE_ACL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)S:(ML;OICI;NRNW;;;HI)";
+const MEDIUM_INTEGRITY: u32 = 0x2000;
+const WEBVIEW_MARKER: &str = "native-webview";
 
 thread_local! {
     static CONTROLLER: RefCell<Option<ICoreWebView2Controller>> = const { RefCell::new(None) };
 }
 
 pub(crate) struct AdminDesktop {
-    profile: PathBuf,
+    profile: Arc<AdminProfile>,
+    tickets: Arc<WebViewTickets>,
     runtime: PathBuf,
     window: Option<(usize, JoinHandle<()>)>,
 }
 
 impl AdminDesktop {
     pub(crate) fn new() -> Result<Self> {
-        let program_files = known_folder(&FOLDERID_ProgramFiles)?;
         let runtime = machine_runtime()?;
-        let nonce = crate::request_security::new_session_token()?;
-        let profile = program_files.join(format!("DismNext-WebView2-{nonce}"));
-        check_directory(&program_files)?;
-        let wide = wide_path(&profile);
-        crate::desktop_security::with_security(PROFILE_ACL, |attributes| {
-            if unsafe { CreateDirectoryW(wide.as_ptr(), attributes) } == 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        })
-        .context("Could not create the protected WebView2 profile")?;
+        let profile = Arc::new(AdminProfile::new()?);
 
         // Clear inherited debugger and runtime options for older Runtime builds.
         // Supply the profile and runtime through the native API.
@@ -77,12 +70,17 @@ impl AdminDesktop {
         }
         Ok(Self {
             profile,
+            tickets: Arc::default(),
             runtime,
             window: None,
         })
     }
 
-    pub(crate) fn open(&mut self, url: &str, token: &str) -> Result<()> {
+    pub(crate) fn tickets(&self) -> Arc<WebViewTickets> {
+        self.tickets.clone()
+    }
+
+    pub(crate) fn open(&mut self, url: &str) -> Result<()> {
         if let Some((handle, thread)) = self.window.take() {
             if !thread.is_finished() {
                 let window = HWND(handle as _);
@@ -101,20 +99,20 @@ impl AdminDesktop {
         }
         let (ready, receiver) = mpsc::sync_channel(1);
         let url = url.to_owned();
-        let token = token.to_owned();
+        let tickets = self.tickets();
         let profile = self.profile.clone();
         let runtime = self.runtime.clone();
         let thread = std::thread::Builder::new()
             .name("dismnext-webview2".into())
             .spawn(move || {
                 if let Err(error) =
-                    window_loop(&url, &token, &profile, &runtime, HIGH_INTEGRITY, &ready)
+                    window_loop(&url, tickets, profile.path(), &runtime, true, &ready)
                 {
                     let _ = ready.try_send(Err(error));
                 }
             })?;
         let handle = receiver
-            .recv_timeout(std::time::Duration::from_secs(30))
+            .recv_timeout(Duration::from_secs(30))
             .context("The administrator window stopped during startup")??;
         self.window = Some((handle, thread));
         Ok(())
@@ -140,7 +138,6 @@ impl Drop for AdminDesktop {
             }
             let _ = thread.join();
         }
-        let _ = fs::remove_dir_all(&self.profile);
     }
 }
 
@@ -225,10 +222,10 @@ fn wide_path(path: &Path) -> Vec<u16> {
 
 fn window_loop(
     url: &str,
-    token: &str,
+    tickets: Arc<WebViewTickets>,
     profile: &Path,
     runtime: &Path,
-    integrity: u32,
+    visible: bool,
     ready: &mpsc::SyncSender<Result<usize>>,
 ) -> Result<()> {
     struct Apartment;
@@ -270,7 +267,7 @@ fn window_loop(
             None,
         )?
     };
-    let result = initialize_webview(window, url, token, profile, runtime, integrity);
+    let result = initialize_webview(window, url, tickets, profile, runtime);
     if result.is_err() {
         let _ = unsafe { DestroyWindow(window) };
     }
@@ -279,7 +276,7 @@ fn window_loop(
         let _ = unsafe { DestroyWindow(window) };
         return Ok(());
     }
-    if integrity >= HIGH_INTEGRITY {
+    if visible {
         let _ = unsafe { ShowWindow(window, SW_SHOW) };
     }
     let mut msg = MSG::default();
@@ -295,13 +292,65 @@ fn window_loop(
     }
 }
 
+fn attach_request_tickets(
+    view: &ICoreWebView2,
+    origin: &str,
+    tickets: Arc<WebViewTickets>,
+) -> Result<()> {
+    let origin = origin.to_owned();
+    // Only the top-level local page may request tickets. Do not hand a reusable
+    // API credential to JavaScript, the profile or a browser command line.
+    unsafe {
+        view.cast::<ICoreWebView2_22>()?
+            .AddWebResourceRequestedFilterWithRequestSourceKinds(
+                &HSTRING::from(format!("{origin}/api/*")),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
+            )?;
+        view.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
+                let mut source = PWSTR::null();
+                sender.Source(&mut source)?;
+                if CoTaskMemPWSTR::from(source).to_string() != format!("{origin}/") {
+                    return Ok(());
+                }
+                let request = args.Request()?;
+                let headers = request.Headers()?;
+                let header = w!("X-DismNext-Token");
+                let mut marker = PWSTR::null();
+                if headers.GetHeader(header, &mut marker).is_err()
+                    || CoTaskMemPWSTR::from(marker).to_string() != WEBVIEW_MARKER
+                {
+                    return Ok(());
+                }
+                let mut uri = PWSTR::null();
+                request.Uri(&mut uri)?;
+                let uri = CoTaskMemPWSTR::from(uri).to_string();
+                let mut method = PWSTR::null();
+                request.Method(&mut method)?;
+                let method = CoTaskMemPWSTR::from(method).to_string();
+                if let Some(target) = uri.strip_prefix(&origin) {
+                    if let Ok(ticket) = tickets.issue(&method, target) {
+                        headers.SetHeader(header, &HSTRING::from(ticket))?;
+                    }
+                }
+                Ok(())
+            })),
+            &mut 0,
+        )?;
+    }
+    Ok(())
+}
+
 fn initialize_webview(
     window: HWND,
     origin: &str,
-    token: &str,
+    tickets: Arc<WebViewTickets>,
     profile: &Path,
     runtime: &Path,
-    integrity: u32,
 ) -> Result<()> {
     let (sender, receiver) = mpsc::sync_channel(1);
     let profile_arg = wide_path(profile);
@@ -353,7 +402,8 @@ fn initialize_webview(
         .recv()?
         .context("WebView2 did not create a controller")?;
     let view = unsafe { controller.CoreWebView2()? };
-    verify_browser_process(&view, runtime, integrity)?;
+    verify_browser_process(&view, runtime)?;
+    attach_request_tickets(&view, origin, tickets)?;
     let url = format!("{origin}/");
     let allowed = url.clone();
     unsafe {
@@ -388,7 +438,7 @@ fn initialize_webview(
     }
     let script = HSTRING::from(format!(
         "if(window===window.top&&location.origin==={})sessionStorage.setItem('dismnext-session-token',{});",
-        serde_json::to_string(origin)?, serde_json::to_string(token)?
+        serde_json::to_string(origin)?, serde_json::to_string(WEBVIEW_MARKER)?
     ));
     let script_view = view.clone();
     AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
@@ -408,7 +458,7 @@ fn initialize_webview(
     Ok(())
 }
 
-fn verify_browser_process(view: &ICoreWebView2, runtime: &Path, integrity: u32) -> Result<()> {
+fn verify_browser_process(view: &ICoreWebView2, runtime: &Path) -> Result<()> {
     let mut pid = 0;
     unsafe { view.BrowserProcessId(&mut pid)? };
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -434,6 +484,7 @@ fn verify_browser_process(view: &ICoreWebView2, runtime: &Path, integrity: u32) 
         return Err(io::Error::last_os_error().into());
     }
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    admin_profile::verify_browser_identity(token.as_raw_handle())?;
     let mut label = [0usize; 32];
     let mut required = 0;
     if unsafe {
@@ -451,7 +502,7 @@ fn verify_browser_process(view: &ICoreWebView2, runtime: &Path, integrity: u32) 
     let sid = unsafe { (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid };
     let count = unsafe { *GetSidSubAuthorityCount(sid) };
     ensure!(
-        count > 0 && unsafe { *GetSidSubAuthority(sid, u32::from(count - 1)) } >= integrity,
+        count > 0 && unsafe { *GetSidSubAuthority(sid, u32::from(count - 1)) } >= MEDIUM_INTEGRITY,
         "WebView2 browser process did not retain the required integrity"
     );
     Ok(())
@@ -498,6 +549,65 @@ unsafe extern "system" fn window_proc(
 mod tests {
     use super::*;
 
+    fn verify_probe(server: &tiny_http::Server, tickets: &WebViewTickets) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            let request = server
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap()
+                .expect("The administrator window did not finish loading");
+            match request.url() {
+                "/" => {
+                    let html = r#"<!doctype html><meta charset="utf-8"><title>DismNext</title>
+                        <p>正在验证管理员窗口，完成后自动关闭。</p>
+                        <script>fetch('/api/ready?probe=1', {method:'POST',
+                            headers:{'X-DismNext-Token':sessionStorage.getItem('dismnext-session-token')}});</script>"#;
+                    let response = tiny_http::Response::from_string(html).with_header(
+                        "Content-Type: text/html; charset=utf-8"
+                            .parse::<tiny_http::Header>()
+                            .unwrap(),
+                    );
+                    request.respond(response).unwrap();
+                }
+                "/api/ready?probe=1" => {
+                    let token = crate::request_security::header_value(
+                        &request,
+                        crate::request_security::SESSION_HEADER,
+                    );
+                    assert!(tickets.take(token, "POST", request.url()));
+                    assert!(!tickets.take(token, "POST", request.url()));
+                    request.respond(tiny_http::Response::empty(204)).unwrap();
+                    break;
+                }
+                _ => request.respond(tiny_http::Response::empty(404)).unwrap(),
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires an elevated interactive Windows session and machine-wide WebView2"]
+    fn administrator_webview_loads_with_protected_profile() {
+        assert!(
+            dism_core::sysinfo::is_administrator(),
+            "Run this test as administrator"
+        );
+        let mut desktop = AdminDesktop::new().unwrap();
+        let profile = desktop.profile.path().to_path_buf();
+        let tickets = desktop.tickets();
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", server.server_addr());
+        // No application APIs or real session credentials are used by this fixture.
+        desktop.open(&origin).unwrap();
+        verify_probe(&server, &tickets);
+        assert!(desktop.window_open());
+        assert!(profile.join("EBWebView").is_dir());
+        drop(desktop);
+        assert!(
+            !profile.exists(),
+            "The temporary browser profile was not released"
+        );
+    }
+
     #[test]
     #[ignore = "Requires a machine-wide WebView2 Runtime and an interactive Windows session"]
     fn machine_webview_opens_with_a_separate_profile() {
@@ -512,33 +622,31 @@ mod tests {
         )
         .unwrap();
         let (ready, host) = mpsc::sync_channel(1);
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", server.server_addr());
+        let tickets = Arc::new(WebViewTickets::default());
+        let tickets_arg = tickets.clone();
         let profile_arg = profile.clone();
         let thread = std::thread::spawn(move || {
-            if let Err(error) = window_loop(
-                "http://127.0.0.1:1",
-                "webview-fixture",
-                &profile_arg,
-                &runtime,
-                0x2000,
-                &ready,
-            ) {
+            if let Err(error) =
+                window_loop(&origin, tickets_arg, &profile_arg, &runtime, false, &ready)
+            {
                 let _ = ready.try_send(Err(error));
             }
         });
-        let result = host
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .unwrap();
+        let result = host.recv_timeout(Duration::from_secs(30)).unwrap();
         if let Ok(handle) = &result {
+            verify_probe(&server, &tickets);
             unsafe {
                 PostMessageW(Some(HWND(*handle as _)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap()
             };
         }
         thread.join().unwrap();
-        for _ in 0..10 {
+        for _ in 0..20 {
             if fs::remove_dir_all(&profile).is_ok() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
         }
         result.unwrap();
     }

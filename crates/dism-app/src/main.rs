@@ -21,6 +21,7 @@ use windows_sys::Win32::Networking::WinSock::{
     setsockopt, WSAGetLastError, SOL_SOCKET, SO_RCVTIMEO, SO_SNDTIMEO,
 };
 
+mod admin_consent;
 mod admin_window;
 mod desktop_lifecycle;
 mod desktop_security;
@@ -30,6 +31,7 @@ mod routes;
 mod scan_jobs;
 mod state;
 mod static_files;
+mod webview_tickets;
 
 use desktop_lifecycle::{DesktopLifecycle, WakeEvent, WINDOW_PATH};
 use http_workers::HttpWorkers;
@@ -99,6 +101,9 @@ fn main() -> Result<()> {
     let state = Arc::new(AppState {
         port: args.port,
         session: Session::new()?,
+        webview: admin_desktop
+            .as_ref()
+            .map(admin_window::AdminDesktop::tickets),
         dev_origin: args.dev_origin,
         catalog_path,
         catalog: RwLock::new(catalog),
@@ -207,7 +212,7 @@ fn open_desktop(
     admin: Option<&mut admin_window::AdminDesktop>,
 ) -> Result<()> {
     if let Some(admin) = admin {
-        admin.open(url, state.session.api_token())?;
+        admin.open(url)?;
     } else {
         let token = state.session.issue_browser_launch()?;
         launch_desktop_window(&format!("{url}/#launch={token}"))?;
@@ -319,6 +324,7 @@ fn handle_request(mut req: Request, state: &Arc<AppState>) {
         state.port,
         state.dev_origin,
         state.session.api_token(),
+        state.webview.as_deref(),
     ) {
         respond_json(
             req,
@@ -372,7 +378,7 @@ fn handle_request(mut req: Request, state: &Arc<AppState>) {
             Err(HttpBodyTooLarge.into())
         } else if req.method() == &Method::Post && path == WINDOW_PATH {
             (|| {
-                let update = routes::read_json_body(&mut req)?;
+                let update = serde_json::from_slice(&routes::read_http_body(&mut req)?)?;
                 if let Some(desktop) = &state.desktop {
                     desktop.update(update)?;
                 }
