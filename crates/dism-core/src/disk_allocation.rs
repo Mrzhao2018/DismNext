@@ -41,6 +41,11 @@ pub(crate) struct AllocationScan {
 
 impl AllocationScan {
     pub(crate) fn for_path(path: &Path) -> Result<Self, DiskAllocation> {
+        Self::require_ntfs(path)?;
+        Ok(Self::default())
+    }
+
+    pub(crate) fn require_ntfs(path: &Path) -> Result<(), DiskAllocation> {
         let file = open_for_attributes(path, FILE_FLAG_BACKUP_SEMANTICS)
             .map_err(|_| DiskAllocation::Unavailable)?;
         let mut fs_name = [0u16; 32];
@@ -65,18 +70,27 @@ impl AllocationScan {
         {
             return Err(DiskAllocation::UnsupportedFileSystem);
         }
-        Ok(Self::default())
+        Ok(())
     }
 
     pub(crate) fn record_file(&self, path: &Path, attributes: u32) -> Option<u64> {
-        let result = self.measure_file(path, attributes);
-        if result.is_none() {
+        let Some((bytes, linked)) = Self::measure_file(path, attributes) else {
             self.unmeasured.fetch_add(1, Relaxed);
+            return None;
+        };
+        if linked.is_some_and(|id| !self.seen_linked_files.lock().unwrap().insert(id)) {
+            self.aliases.fetch_add(1, Relaxed);
+        } else {
+            self.bytes.fetch_add(bytes, Relaxed);
         }
-        result
+        Some(bytes)
     }
 
-    fn measure_file(&self, path: &Path, attributes: u32) -> Option<u64> {
+    // A single handle query can feed both per-component and global totals.
+    pub(crate) fn measure_file(
+        path: &Path,
+        attributes: u32,
+    ) -> Option<(u64, Option<FileIdentity>)> {
         let file = open_for_attributes(path, 0).ok()?;
         let mut standard = MaybeUninit::<FILE_STANDARD_INFO>::uninit();
         let ok = unsafe {
@@ -101,18 +115,12 @@ impl AllocationScan {
             standard.AllocationSize.try_into().ok()?
         };
 
-        let alias = if standard.NumberOfLinks > 1 {
-            let identity = FileIdentity::read(&file).ok()?;
-            !self.seen_linked_files.lock().unwrap().insert(identity)
+        let linked = if standard.NumberOfLinks > 1 {
+            Some(FileIdentity::read(&file).ok()?)
         } else {
-            false
+            None
         };
-        if alias {
-            self.aliases.fetch_add(1, Relaxed);
-        } else {
-            self.bytes.fetch_add(bytes, Relaxed);
-        }
-        Some(bytes)
+        Some((bytes, linked))
     }
 
     pub(crate) fn record_unreadable(&self) {

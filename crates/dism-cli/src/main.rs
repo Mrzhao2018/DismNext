@@ -44,6 +44,11 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Inventory installed Windows SDK, Python, .NET, CUDA and cuDNN versions (read-only)
+    Components {
+        #[arg(long)]
+        json: bool,
+    },
     /// Scan all applicable space-recycle rules (read-only)
     Scan {
         /// Only inspect recognized developer tool caches
@@ -238,6 +243,49 @@ fn main() -> Result<()> {
     let snap_mgr = SnapshotManager::user_default();
 
     match cli.command {
+        Commands::Components { json } => {
+            let report = dism_core::components::scan_developer_components(
+                &dism_core::scan_progress::ScanProgress::default(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
+            let size =
+                |bytes: Option<u64>| bytes.map(fmt_bytes).unwrap_or_else(|| "unknown".into());
+            println!(
+                "{:<22} {:<17} {:<7} {:>12}  Newer installed",
+                "Component", "Version", "Arch", "NTFS size"
+            );
+            for item in report.items {
+                println!(
+                    "{:<22} {:<17} {:<7} {:>12}  {}{}",
+                    item.kind.name(),
+                    item.version,
+                    item.arch,
+                    size(item.allocated_bytes),
+                    item.newer_version.as_deref().unwrap_or("-"),
+                    if item.partial { " (partial)" } else { "" }
+                );
+                for path in item.paths {
+                    println!("    {}", path.display());
+                }
+                if item.managed_by_vs {
+                    println!("    Manage in Visual Studio Installer");
+                } else {
+                    for app in item.apps {
+                        println!("    Installed app: {}", app.display_name);
+                    }
+                }
+            }
+            println!(
+                "Measured NTFS allocation: {}{} ({} hard-link aliases excluded)",
+                size(report.allocated_bytes),
+                if report.partial { " (partial)" } else { "" },
+                report.hard_link_aliases
+            );
+            println!("Check project and runtime dependencies before changing installed versions.");
+        }
         Commands::Info { json } => {
             if json {
                 let payload = serde_json::json!({

@@ -418,6 +418,47 @@ pub(crate) fn read_file_version_uncached(path: &Path) -> Option<String> {
     Some(format!("{}.{}.{}.{}", major, minor, build, rev))
 }
 
+/// Read all fields from a single translation of an executable's version
+/// resource. Never launch a component just to determine its version.
+pub(crate) fn version_strings<const N: usize>(
+    path: &Path,
+    fields: [&str; N],
+) -> Option<[String; N]> {
+    // VerQueryValueW reports bytes for translation data and UTF-16 units for strings.
+    fn query<'a>(bytes: &'a [u8], key: &str, width: usize) -> Option<&'a [u8]> {
+        let key: Vec<_> = key.encode_utf16().chain(Some(0)).collect();
+        let mut value = std::ptr::null_mut();
+        let mut len = 0;
+        let found =
+            unsafe { VerQueryValueW(bytes.as_ptr().cast(), key.as_ptr(), &mut value, &mut len) };
+        if found == 0 || value.is_null() {
+            return None;
+        }
+        let start = (value as usize).checked_sub(bytes.as_ptr() as usize)?;
+        bytes.get(start..start.checked_add((len as usize).checked_mul(width)?)?)
+    }
+    let bytes = read_version_resource(path)?;
+    let translations = query(&bytes, r"\VarFileInfo\Translation", 1)?;
+    translations.as_chunks::<4>().0.iter().find_map(|pair| {
+        let language = u16::from_le_bytes([pair[0], pair[1]]);
+        let codepage = u16::from_le_bytes([pair[2], pair[3]]);
+        let mut result = std::array::from_fn(|_| String::new());
+        for (slot, key) in result.iter_mut().zip(fields) {
+            let key = format!(r"\StringFileInfo\{language:04x}{codepage:04x}\{key}");
+            let raw = query(&bytes, &key, 2)?;
+            let text: Vec<_> = raw
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .take_while(|&c| c != 0)
+                .collect();
+            *slot = String::from_utf16(&text).ok()?;
+        }
+        Some(result)
+    })
+}
+
 pub(crate) fn read_version_resource(path: &Path) -> Option<Vec<u8>> {
     if !path.exists() {
         return None;

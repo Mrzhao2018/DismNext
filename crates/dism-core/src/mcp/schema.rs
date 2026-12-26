@@ -12,6 +12,16 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "dismnext_developer_components",
+            "description": "Read-only inventory of Windows SDK, Python, .NET, CUDA Toolkit and cuDNN versions. Includes measured NTFS allocation and related Win32 entries. A newer version does not establish that a component can be removed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true }
+        }),
+        json!({
             "name": "dismnext_scan_cleanup",
             "description": "Scan cleanup rules without modifying files. Across all drives, total_cleanable_bytes covers all candidates and recommended_bytes covers L3 non-system rules. Neither measures actual free space gained. Provide rule_id for detailed file and lock diagnostics.",
             "inputSchema": {

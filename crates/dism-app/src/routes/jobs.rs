@@ -26,6 +26,7 @@ use tiny_http::{Method, Request};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ScanRequest {
+    DeveloperComponents,
     DiskAnalysis {
         path: String,
         max_depth: Option<usize>,
@@ -93,12 +94,17 @@ pub(super) fn handle(
                 ScanRequest::DiskAnalysis { .. } => ScanLane::DiskAnalysis,
                 ScanRequest::DuplicateFiles { .. } => ScanLane::Duplicates,
                 ScanRequest::CleanupRules { .. } => ScanLane::CleanupRules,
+                ScanRequest::DeveloperComponents => ScanLane::DeveloperComponents,
                 ScanRequest::RecycleReview { .. } | ScanRequest::RecyclePath(_) => {
                     ScanLane::Recycle
                 }
             };
             let app = Arc::clone(state);
             let id = state.scan_jobs.start(lane, move |progress| match payload {
+                ScanRequest::DeveloperComponents => {
+                    let result = dism_core::components::scan_developer_components(progress)?;
+                    Ok(serde_json::to_value(result)?)
+                }
                 ScanRequest::DiskAnalysis {
                     path,
                     max_depth,

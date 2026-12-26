@@ -129,6 +129,13 @@ fn uninstall_sources() -> [(RegKey, u32, &'static str, &'static str); 3] {
     ]
 }
 
+/// Refresh the same registry snapshot used by the Win32 list. Its IDs are
+/// navigation hints only. The uninstaller revalidates registrations separately.
+pub(crate) fn refresh_win32_apps() -> Vec<Win32AppInfo> {
+    WIN32_APPS_CACHE.invalidate();
+    list_win32_apps()
+}
+
 fn collect_win32_apps() -> Vec<Win32AppInfo> {
     let mut items = Vec::new();
     let mut seen_dedup: HashSet<(String, String)> = HashSet::new();

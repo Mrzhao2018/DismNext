@@ -63,8 +63,8 @@ function Test-EmbeddedEncoding([string] $Uri) {
     Write-Output 'Portable JavaScript served equivalent gzip and identity responses.'
 }
 
-function Wait-ScanResult([string] $BaseUrl, [long] $Id) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+function Wait-ScanResult([string] $BaseUrl, [long] $Id, [int] $TimeoutSec = 10) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     do {
         $status = Invoke-RestMethod -Uri "$BaseUrl/api/scans/status?id=$Id" -Headers $sessionHeaders -TimeoutSec 5
         if ($status.state -eq 'completed') { return $status.result }
@@ -164,6 +164,7 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
 . (Join-Path $PSScriptRoot 'fixtures/developer_cache.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/app_cache.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/application_cleanup.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/developer_components.ps1')
 
 function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
     $api = "$BaseUrl/api/cleanup"
@@ -373,6 +374,7 @@ try {
         $developerFixture = New-DeveloperCacheFixture $start $profileDir
         $appFixture = New-AppCacheFixture $start $profileDir
         $applicationFixture = New-ApplicationCleanupFixture $start $profileDir $appFixture
+        $componentsFixture = New-DeveloperComponentsFixture $start $profileDir
     }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -467,6 +469,7 @@ try {
         Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
         Test-DeveloperCache $baseUrl $developerFixture
         Test-ApplicationCleanup $baseUrl $applicationFixture
+        Test-DeveloperComponents $baseUrl $Cli $start $componentsFixture
         Test-AppCache $baseUrl $appFixture
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir

@@ -1,7 +1,7 @@
 //! Only per-user x64 installers in the updater's own download directory.
 use super::versions::{parse_version, VersionGuard};
 use super::{old_enough, record_file_with_meta, CollectedFiles, SystemInfo, TargetKey};
-use crate::evaluator::{read_file_version_uncached, read_version_resource};
+use crate::evaluator::{read_file_version_uncached, version_strings};
 use crate::file_stamp::{open_for_verification, single_link, TargetStamp};
 use crate::startup::is_microsoft_signed;
 use crate::win_util::{pin_directory, FILE_ATTRIBUTE_REPARSE_POINT};
@@ -12,9 +12,7 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use windows_sys::Win32::Storage::FileSystem::{
-    VerQueryValueW, DELETE, FILE_READ_DATA, FILE_SHARE_READ,
-};
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_DATA, FILE_SHARE_READ};
 
 pub(super) const MIN_AGE: Duration = Duration::from_secs(30 * 86_400);
 const UPDATES: &str = r"Microsoft\PowerToys\Updates";
@@ -41,48 +39,16 @@ fn package_version(path: &Path) -> Option<Version> {
     parse_version(text).filter(|version| *version != [0; 4])
 }
 
-// VerQueryValueW reports byte counts for translations and UTF-16 units for strings.
-fn query<'a>(bytes: &'a [u8], key: &str, width: usize) -> Option<&'a [u8]> {
-    let key: Vec<_> = key.encode_utf16().chain(Some(0)).collect();
-    let mut value = std::ptr::null_mut();
-    let mut len = 0;
-    let found =
-        unsafe { VerQueryValueW(bytes.as_ptr().cast(), key.as_ptr(), &mut value, &mut len) };
-    if found == 0 || value.is_null() {
-        return None;
-    }
-    let start = (value as usize).checked_sub(bytes.as_ptr() as usize)?;
-    bytes.get(start..start.checked_add((len as usize).checked_mul(width)?)?)
-}
-
 fn matches_product(path: &Path, products: &[&str]) -> bool {
-    let (Some(name), Some(bytes)) = (
+    let (Some(name), Some([product, original])) = (
         path.file_name().and_then(|s| s.to_str()),
-        read_version_resource(path),
+        version_strings(path, ["ProductName", "OriginalFilename"]),
     ) else {
         return false;
     };
-    let Some(translations) = query(&bytes, r"\VarFileInfo\Translation", 1) else {
-        return false;
-    };
-    translations.as_chunks::<4>().0.iter().any(|pair| {
-        let language = u16::from_le_bytes([pair[0], pair[1]]);
-        let codepage = u16::from_le_bytes([pair[2], pair[3]]);
-        let field = |key: &str| {
-            let key = format!(r"\StringFileInfo\{language:04x}{codepage:04x}\{key}");
-            let raw = query(&bytes, &key, 2)?;
-            let text: Vec<_> = raw
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .take_while(|&c| c != 0)
-                .collect();
-            String::from_utf16(&text).ok()
-        };
-        field("ProductName").is_some_and(|p| products.contains(&p.as_str()))
-            && field("OriginalFilename").is_some_and(|original| original.eq_ignore_ascii_case(name))
-    }) && is_microsoft_signed(path)
+    products.contains(&product.as_str())
+        && original.eq_ignore_ascii_case(name)
+        && is_microsoft_signed(path)
 }
 
 fn installed_program(local: &Path) -> Option<(VersionGuard, Version)> {

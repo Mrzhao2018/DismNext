@@ -68,4 +68,16 @@ describe('desktop API session', () => {
       ['/api/cleanup/confirm', { plan_id: 'reviewed-apps' }],
     ]);
   });
+
+  it('requests the read-only component inventory and a fresh desktop list without an uninstall payload', async () => {
+    const { fetch } = mockSession('', token);
+    fetch.mockImplementation(() => Promise.resolve(Response.json({})));
+    const { api } = await import('./api');
+    await api.startScan({ kind: 'developer_components' });
+    await api.getWin32Apps();
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/scans/start', '/api/uninstaller/list']);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ kind: 'developer_components' });
+    expect(fetch.mock.calls[1][1].cache).toBe('no-store');
+    expect(fetch.mock.calls[1][1].body).toBeUndefined();
+  });
 });

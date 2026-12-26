@@ -47,7 +47,7 @@ pub enum DuplicateSkipReason {
     DifferentContent,
 }
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct FileIdentity {
     volume: u64,
     index: u128,

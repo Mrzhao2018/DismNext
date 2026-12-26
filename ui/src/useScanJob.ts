@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, CleanupScanPayload, DiskAnalysisReport, DuplicateScanReport, PathRecyclePayload, PathRecyclePreview, ScanProgress, ScanRequest } from './api';
+import { api, CleanupScanPayload, DeveloperComponentReport, DiskAnalysisReport, DuplicateScanReport, PathRecyclePayload, PathRecyclePreview, ScanProgress, ScanRequest } from './api';
 
 interface ScanResults {
   disk_analysis: DiskAnalysisReport;
   duplicate_files: DuplicateScanReport;
   cleanup_rules: CleanupScanPayload;
+  developer_components: DeveloperComponentReport;
   recycle_review: PathRecyclePreview;
   recycle_path: PathRecyclePayload;
 }

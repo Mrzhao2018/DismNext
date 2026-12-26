@@ -176,6 +176,15 @@ fn dispatch_tool_call(
     let sys = SystemInfo::collect();
 
     match name {
+        "dismnext_developer_components" => {
+            anyhow::ensure!(
+                args.as_object().is_some_and(|o| o.is_empty()),
+                "This inventory takes no arguments"
+            );
+            Ok(serde_json::to_value(
+                crate::components::scan_developer_components(progress)?,
+            )?)
+        }
         "dismnext_system_overview" => {
             let task_status = get_system_task_status();
             let opt_items: usize = catalog
@@ -668,7 +677,11 @@ mod tests {
         });
         let resp = handle_mcp_request(&req, &catalog).expect("tools/list returns response");
         let tools = resp["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 19);
+        assert_eq!(tools.len(), 20);
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "dismnext_developer_components"
+                && t["annotations"]["readOnlyHint"] == true));
         assert!(tools
             .iter()
             .any(|tool| tool["name"] == "dismnext_confirm_cleanup"));

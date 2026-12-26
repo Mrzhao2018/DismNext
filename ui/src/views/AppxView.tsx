@@ -1,4 +1,6 @@
 import { VirtualList } from './VirtualList';
+import { DeveloperComponentsPanel } from './DeveloperComponentsPanel';
+import { matchDesktopApps, type ComponentTarget } from '../developerComponents';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Badge,
@@ -23,6 +25,7 @@ import {
 import {
   Apps24Regular,
   ArrowClockwise20Regular,
+  Code24Regular,
   Delete16Regular,
   Desktop24Regular,
   FolderOpen16Regular,
@@ -109,7 +112,11 @@ const useStyles = makeStyles({
 
 export const AppxView: React.FC<Props> = ({ lang }) => {
   const styles = useStyles();
-  const [mode, setMode] = useState<'win32' | 'appx'>('win32');
+  const [mode, setMode] = useState<'win32' | 'appx' | 'components'>('win32');
+  const [componentFilter, setComponentFilter] = useState<ComponentTarget | null>(null);
+  // Remounting also detaches a pending scan so a late result cannot restore stale component data.
+  const [componentRevision, setComponentRevision] = useState(0);
+  const invalidateComponents = useCallback(() => setComponentRevision((revision) => revision + 1), []);
 
   // Win32 / MSI desktop apps state
   const [win32Apps, setWin32Apps] = useState<Win32AppInfo[]>([]);
@@ -144,18 +151,32 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadWin32 = useCallback(async () => {
+  const win32Request = React.useRef(0);
+  const loadWin32 = useCallback(async (target?: ComponentTarget) => {
+    const request = ++win32Request.current;
     setLoadingWin32(true);
     setErrorMsg(null);
+    // A failed refresh must not re-enable a stale uninstall action.
+    setWin32Apps([]);
     try {
       const res = await api.getWin32Apps();
+      if (request !== win32Request.current) return;
       setWin32Apps(res.apps);
+      if (target && matchDesktopApps(res.apps, target).length !== target.ids.size) invalidateComponents();
     } catch (e) {
-      setErrorMsg(String(e));
+      if (request === win32Request.current) setErrorMsg(String(e));
     } finally {
-      setLoadingWin32(false);
+      if (request === win32Request.current) setLoadingWin32(false);
     }
-  }, []);
+  }, [invalidateComponents]);
+
+  const locateComponent = (target: ComponentTarget) => {
+    setNotice(null);
+    setWin32Search('');
+    setComponentFilter(target);
+    setMode('win32');
+    void loadWin32(target);
+  };
 
   const loadAppx = async () => {
     setLoadingAppx(true);
@@ -211,16 +232,17 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     };
   }, [pollUninstall, loadWin32]);
 
+  const scopedApps = useMemo(() => matchDesktopApps(win32Apps, componentFilter), [win32Apps, componentFilter]);
   const filteredWin32 = useMemo(() => {
     const q = deferredWin32Search.trim().toLowerCase();
-    if (!q) return win32Apps;
-    return win32Apps.filter(
+    if (!q) return scopedApps;
+    return scopedApps.filter(
       (a) =>
         a.display_name.toLowerCase().includes(q) ||
         a.publisher.toLowerCase().includes(q) ||
         a.install_location.toLowerCase().includes(q)
     );
-  }, [win32Apps, deferredWin32Search]);
+  }, [scopedApps, deferredWin32Search]);
 
   const counts = useMemo(() => {
     const map: Record<AppxCategory, number> = {
@@ -278,6 +300,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     try {
       const status = await api.uninstallWin32App(confirmWin32.id, useQuiet);
       setConfirmWin32(null);
+      invalidateComponents();
       setUninstall(status);
       if (status.state === 'completed') void loadWin32();
     } catch (e) {
@@ -315,6 +338,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     setLeftoverError(null);
     try {
       const { items } = await api.recycleAppLeftovers(targets);
+      if (items.some((item) => item.status === 'recycled')) invalidateComponents();
       const resolved = new Set(items.filter((item) => item.status !== 'failed').map((item) => item.path));
       setLeftovers((prev) => prev.filter(({ path }) => !resolved.has(path)));
       setSelectedLeftovers(new Set(items.filter((item) => item.status === 'failed').map((item) => item.path)));
@@ -337,6 +361,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
     setNotice(null);
     try {
       const res = await api.removeAppxPackage(confirmPkg.package_full_name);
+      invalidateComponents();
       setPackages(res.packages);
       setNotice(
         lang === 'zh'
@@ -467,13 +492,22 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {mode === 'win32' ? (
             <Desktop24Regular style={{ color: tokens.colorBrandForeground1 }} />
+          ) : mode === 'components' ? (
+            <Code24Regular style={{ color: tokens.colorBrandForeground1 }} />
           ) : (
             <Apps24Regular style={{ color: tokens.colorBrandForeground1 }} />
           )}
           <TabList
             size="small"
             selectedValue={mode}
-            onTabSelect={(_, d) => setMode(d.value as 'win32' | 'appx')}
+            style={{ flexWrap: 'wrap' }}
+            aria-label={lang === 'zh' ? '应用管理' : 'App management'}
+            onTabSelect={(_, { value }) => {
+              if (value === 'win32' || value === 'appx' || value === 'components') {
+                if (value !== 'win32') setComponentFilter(null);
+                setMode(value);
+              }
+            }}
           >
             <Tab value="win32">
               {lang === 'zh'
@@ -485,10 +519,13 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
                 ? `商店与预装应用 (AppX · ${packages.length})`
                 : `Store / AppX (${packages.length})`}
             </Tab>
+            <Tab value="components">
+              {lang === 'zh' ? '开发组件' : 'Developer components'}
+            </Tab>
           </TabList>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {mode !== 'components' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <Input
             size="small"
             contentBefore={<Search20Regular />}
@@ -510,12 +547,44 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
           <Button
             size="small"
             icon={<ArrowClockwise20Regular />}
-            onClick={() => (mode === 'win32' ? void loadWin32() : void loadAppx())}
+            onClick={() => (mode === 'win32' ? void loadWin32(componentFilter ?? undefined) : void loadAppx())}
           >
             {lang === 'zh' ? '刷新' : 'Refresh'}
           </Button>
-        </div>
+        </div>}
       </div>
+
+      <div hidden={mode !== 'components'} style={{ flex: 1, minHeight: 0 }}>
+        <DeveloperComponentsPanel key={componentRevision} lang={lang} onLocate={locateComponent}
+          stale={componentRevision > 0}
+          blocked={uninstallBusy || checkingUninstall || launchingUninstall || removingAppx} />
+      </div>
+
+      {mode === 'win32' && componentFilter && (
+        <MessageBar intent={!loadingWin32 && scopedApps.length < componentFilter.ids.size ? 'warning' : 'info'}>
+          <MessageBarBody>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text weight="semibold">{componentFilter.label}</Text>
+              {!loadingWin32 && (
+                <Text>
+                  {lang === 'zh'
+                    ? `已定位 ${scopedApps.length} / ${componentFilter.ids.size} 个卸载项`
+                    : `Found ${scopedApps.length} of ${componentFilter.ids.size} linked entries`}
+                  {scopedApps.length < componentFilter.ids.size && (lang === 'zh'
+                    ? '，部分记录已不可用，请重新扫描开发组件。'
+                    : '. Some entries are unavailable. Scan developer components again.')}
+                </Text>
+              )}
+              <Button size="small" onClick={() => { setComponentFilter(null); setWin32Search(''); }}>
+                {lang === 'zh' ? '清除筛选' : 'Clear filters'}
+              </Button>
+              <Button size="small" appearance="subtle" onClick={() => { setComponentFilter(null); setMode('components'); }}>
+                {lang === 'zh' ? '返回开发组件' : 'Back to components'}
+              </Button>
+            </div>
+          </MessageBarBody>
+        </MessageBar>
+      )}
 
       {mode === 'appx' && (
         <div className={styles.toolbar} style={{ padding: '6px 14px' }}>
@@ -549,7 +618,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
         </div>
       )}
 
-      <div className={styles.listCard}>
+      {mode !== 'components' && <div className={styles.listCard}>
         {mode === 'win32' ? (
           loadingWin32 ? (
             <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
@@ -692,7 +761,7 @@ export const AppxView: React.FC<Props> = ({ lang }) => {
             </div>
           )} />
         )}
-      </div>
+      </div>}
 
       {/* Win32 Uninstall confirmation dialog */}
       <Dialog

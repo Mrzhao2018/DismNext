@@ -51,6 +51,7 @@ cargo build --release --workspace --locked
 | --- | --- |
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
+| 开发组件 | 按版本和架构查看 Windows SDK、Python、.NET 和 CUDA / cuDNN 的实际占用，核对安装路径和对应的卸载项。 |
 | 应用深度清理 | 扫描七类应用缓存和已验证的 PowerToys 旧安装包，单独列出 NVIDIA、Codex 和 PowerToys 需要保留的更新文件。 |
 | 磁盘分析 | 按目录、文件类型和大文件查看逻辑大小。可选统计 NTFS 文件数据占用，并对硬链接去重。空间分析、查重与清理规则全量扫描都有进度和取消操作。 |
 | 空间变化 | 在本机记录扫描结果，按大小查看增长和减少的目录、新上榜的大文件和目录趋势，导出 Markdown 对比报告。 |
@@ -107,6 +108,22 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 - Codex 运行时按安装包文件名与当前用户注册的同架构运行时对比。注册版本不能证明旧包已无用途，所有运行时包及已暂存的 `prepared.msix` 都保留。
 - PowerToys 未满足清理条件的安装包只在清单中展示。版本提示仅供参考。遇到无法读取的位置时，清单可能只显示部分结果。
 
+## 开发组件管理
+
+进入「应用卸载管理 → 开发组件」，点击「扫描开发组件」。扫描只读取本机信息，可随时取消。点击分类卡片筛选，或按名称、版本、架构和路径搜索。展开一行可以核对安装路径、关联的桌面软件和管理建议。
+
+| 组件 | 统计范围 | 变更前建议核对 |
+| --- | --- | --- |
+| Windows SDK | 统计 Windows Kits 10 下的版本专属目录。同一构建号的多条维护记录合并展示，保留各自的卸载项。 | 项目中的 `WindowsTargetPlatformVersion` 和构建工具要求。 |
+| Python | 结合 PythonCore 注册信息、标准安装目录和解释器文件识别正式版 Python，不单独枚举 Conda 和虚拟环境。 | 脚本、项目和虚拟环境依赖的基础解释器。 |
+| .NET SDK | 统计 `dotnet\sdk` 下的各版本，区分 x86、x64 和 ARM64。 | `global.json` 和构建脚本锁定的版本。 |
+| .NET 运行时 | 分开统计 .NET、Windows Desktop 和 ASP.NET Core 共享运行时。 | 应用要求的运行时类型、主版本和架构。 |
+| CUDA / cuDNN | 统计标准安装位置下的 CUDA Toolkit 和 cuDNN 版本目录，排除显卡驱动。 | 机器学习框架和项目的版本要求。 |
+
+只检查受支持的安装位置，自定义路径可能遗漏。每项显示该版本文件在 NTFS 上的实际分配量，分类和总量对跨版本共享的硬链接只计一次。横线表示占用未知，「部分」表示仅测得部分数据。合计只包含实测值，无法据此推断卸载能释放多少空间。
+
+「另有较高版本」只比较同类型、同架构且找到安装目录的正式版。扫描不会判断旧版是否仍被项目使用。「定位卸载项」仅按记录 ID 筛选桌面软件，不会执行卸载。标记为 Visual Studio 管理的组件请在 Visual Studio Installer 中选择「修改」，核对工作负载和单个组件。
+
 ## 开发环境专项清理
 
 在「空间回收 → 开发环境」点击「扫描开发缓存」，按工具查看文件预览，手动勾选后先做 Dry Run，再核对并确认。专项与常规清理各自保留勾选，重新扫描会清空专项选择。专项扫描只计算下表六条规则，首页和健康报告仍使用全量扫描结果。
@@ -148,6 +165,8 @@ $cli = '.\target\release\dism-cli.exe'
 & $cli scan
 & $cli scan --developer
 & $cli scan --apps
+& $cli components
+& $cli components --json
 & $cli preview clean-100
 & $cli clean clean-100
 & $cli preview clean-085
@@ -165,6 +184,8 @@ $cli = '.\target\release\dism-cli.exe'
 `scan --developer --json` 可单独列出六条开发缓存规则。MCP 工具 `dismnext_scan_cleanup` 可传入 `{"scope":"developer"}`，还可以加 `rule_id` 预览其中一条规则。省略范围时仍扫描全部规则。
 
 `scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
+
+`components --json` 返回只读开发组件清单。顶层 `allocated_bytes` 为去重后的合计，每项的 `allocated_bytes` 为单独统计的占用，`accounted_bytes` 为该项计入合计的字节数。未知值为 `null`。MCP 可调用 `dismnext_developer_components` 并传入 `{}`。桌面端通过 `POST /api/scans/start` 提交 `{"kind":"developer_components"}` 启动后台任务。
 
 `diskmap --allocated` 会额外读取 NTFS 文件数据的分配空间，并报告无法测量的文件。目录树、文件类型和大文件排名按逻辑大小计算。
 
@@ -222,5 +243,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.5.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.6.0
 ```

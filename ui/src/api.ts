@@ -750,6 +750,7 @@ export type ScanRequest =
   | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
   | { kind: 'cleanup_rules'; scope?: CleanupScope }
+  | { kind: 'developer_components' }
   | { kind: 'recycle_review'; path: string; is_dir: boolean; scan_started_at: string }
   | { kind: 'recycle_path'; path: string; stamp: string };
 
@@ -793,6 +794,28 @@ export interface OrphanDirEntry {
   size_is_estimate: boolean;
   modified_date: string;
   scan_started_at: string;
+}
+
+export interface DeveloperComponent {
+  kind: 'windows_sdk' | 'python' | 'dotnet_sdk' | 'dotnet_runtime' | 'desktop_runtime' | 'aspnet_runtime' | 'cuda' | 'cudnn';
+  version: string;
+  arch: string;
+  paths: string[];
+  apps: Pick<Win32AppInfo, 'id' | 'display_name'>[];
+  managed_by_vs: boolean;
+  allocated_bytes: number | null;
+  accounted_bytes: number | null;
+  file_count: number;
+  partial: boolean;
+  newer_version: string | null;
+}
+
+export interface DeveloperComponentReport {
+  items: DeveloperComponent[];
+  allocated_bytes: number | null;
+  file_count: number;
+  hard_link_aliases: number;
+  partial: boolean;
 }
 
 export interface Win32AppInfo {
@@ -1071,7 +1094,7 @@ export const api = {
       body: JSON.stringify({ path }),
     }),
   getOrphanDirs: () => reqJson<{ orphans: OrphanDirEntry[] }>('/api/diskmap/orphans'),
-  getWin32Apps: () => reqJson<{ apps: Win32AppInfo[] }>('/api/uninstaller/list'),
+  getWin32Apps: () => reqJson<{ apps: Win32AppInfo[] }>('/api/uninstaller/list', { cache: 'no-store' }),
   scanAppLeftovers: (display_name: string, publisher: string, install_location: string) =>
     reqJson<{ leftovers: AppLeftoverItem[] }>('/api/uninstaller/leftovers', {
       method: 'POST',
