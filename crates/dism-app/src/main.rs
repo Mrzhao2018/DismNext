@@ -400,6 +400,7 @@ fn handle_request(mut req: Request, state: &Arc<AppState>) {
                     413
                 } else if err.is::<ScanBusy>()
                     || err.is::<CleanupReviewUnavailable>()
+                    || err.is::<dism_core::snapshot::RestoreReviewError>()
                     || err.is::<CleanupBusy>()
                 {
                     409

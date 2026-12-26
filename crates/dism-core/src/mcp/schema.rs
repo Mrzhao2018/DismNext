@@ -13,7 +13,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "dismnext_scan_cleanup",
-            "description": "Scan Windows system cleanup & space-recycle rules (read-only). Omit rule_id to scan all applicable rules across the system; provide rule_id to run deep file-level diagnostics with Windows Restart Manager lock detection.",
+            "description": "Scan cleanup rules without modifying files. Across all drives, total_cleanable_bytes covers all candidates and recommended_bytes covers L3 non-system rules. Neither measures actual free space gained. Provide rule_id for detailed file and lock diagnostics.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -284,7 +284,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "dismnext_export_health_report",
-            "description": "Generate a comprehensive Windows health audit report (score 0-100, disk usage, reclaimable space, drivers, startup items, and installed apps) in Markdown or structured JSON.",
+            "description": "Generate a Windows health report (score 0-100, system drive usage, cleanup candidates and L3 recommendations across all drives, drivers, startup items, and installed apps) in Markdown or structured JSON.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

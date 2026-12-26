@@ -151,7 +151,12 @@ function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $F
     [IO.File]::WriteAllText($Files.add, 'new')
     $lock = [IO.File]::Open($Files.lock, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
     try {
-        $report = (Invoke-CleanupPost "$api/confirm" $plan).report
+        $result = Invoke-CleanupPost "$api/confirm" $plan
+        $report = $result.report
+        if (!$result.before_disk.root -or $result.before_disk.root -ne $result.system.system_disk.root -or
+            $null -eq $result.before_disk.free_bytes -or $null -eq $result.system.system_disk.free_bytes) {
+            throw 'The cleanup result must measure the system drive before and after execution.'
+        }
     } finally {
         $lock.Dispose()
     }
@@ -185,6 +190,8 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) "dismnext-portable-$([Guid]::New
 $portable = Join-Path $scratch 'dism-app.exe'
 $inputDir = Join-Path $scratch 'release-smoke-files'
 $dataDir = Join-Path $scratch 'data'
+$snapshotDir = Join-Path $dataDir 'snapshots'
+$snapshotFile = Join-Path $snapshotDir 'release-smoke-snapshot.json'
 $profileDir = Join-Path $scratch 'profile'
 $customRules = Join-Path $dataDir 'custom_rules.json'
 $catalogDir = Join-Path $scratch 'catalog'
@@ -214,6 +221,8 @@ try {
     if ($VerifyCleanup) {
         [IO.Directory]::CreateDirectory($inputDir) | Out-Null
         [IO.Directory]::CreateDirectory($dataDir) | Out-Null
+        [IO.Directory]::CreateDirectory($snapshotDir) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/v2.0.0/release-smoke-snapshot.json') -Destination $snapshotFile
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/v2.0.0/custom_rules.json') -Destination $customRules
         foreach ($file in @($files.ready, $files.replace, $files.lock, $files.move)) {
             [IO.File]::WriteAllText($file, 'original')
@@ -293,8 +302,25 @@ try {
     if ($status.state -ne 'failed' -or $status.error -notmatch 'Unknown rescue action') {
         throw 'The portable host did not report the maintenance worker failure.'
     }
-    Write-Output 'Packaged desktop reported a maintenance worker failure through the job API.'
+    $jobs = Invoke-RestMethod -Uri "$baseUrl/api/maintenance/active" -Headers $sessionHeaders -TimeoutSec 5
+    if ($null -ne $jobs.active -or $jobs.recent.Count -ne 1 -or $jobs.recent[0].id -ne $job.id -or
+        $jobs.recent[0].title -ne 'smoke-invalid-action' -or !$jobs.recent[0].request_id) {
+        throw 'The portable host did not retain the completed maintenance job for reconnection.'
+    }
+    Write-Output 'Packaged desktop reported the maintenance failure and retained its job identity for reconnection.'
     if ($VerifyCleanup) {
+        $snapshotRequest = @{ snapshot_id = 'release-smoke-snapshot' }
+        $preview = Invoke-CleanupPost "$baseUrl/api/snapshots/preview" $snapshotRequest
+        if (!$preview.fingerprint -or $preview.entries.Count -ne 1 -or
+            $preview.entries[0].status -notin @('unverified', 'unchanged')) {
+            throw 'A legacy registry snapshot did not return a reviewable comparison.'
+        }
+        $snapshotRequest.fingerprint = 'invalid-preview'
+        $null = Invoke-CleanupPost "$baseUrl/api/snapshots/restore" $snapshotRequest 409
+        if ((Get-Content -LiteralPath $snapshotFile -Raw | ConvertFrom-Json).restored) {
+            throw 'The desktop accepted an invalid restore preview.'
+        }
+        Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files
     }
@@ -308,7 +334,7 @@ try {
     $cleanupDeadline = [DateTime]::UtcNow.AddSeconds(15)
     while ($true) {
         try {
-            foreach ($file in @($portable, $implicitCatalog, $customRules) + @($files.Values)) {
+            foreach ($file in @($portable, $implicitCatalog, $customRules, $snapshotFile) + @($files.Values)) {
                 if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
             }
             if (Test-Path -LiteralPath $profileDir) {
@@ -321,7 +347,7 @@ try {
                 }
                 Remove-Item -LiteralPath $profile.FullName -Recurse -Force
             }
-            foreach ($dir in @($inputDir, $dataDir, $catalogDir, $scratch)) {
+            foreach ($dir in @($inputDir, $snapshotDir, $dataDir, $catalogDir, $scratch)) {
                 if ([IO.Directory]::Exists($dir)) { [IO.Directory]::Delete($dir, $false) }
             }
             break

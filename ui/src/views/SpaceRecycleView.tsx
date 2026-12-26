@@ -1,4 +1,4 @@
-import { calculateSelectedBytes } from '../cleanupSelection';
+import { calculateSelectedBytes, isRecommendedRule, measureSystemDiskChange } from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -52,6 +52,7 @@ interface Props {
   lang: Lang;
   entries: CleanupRuleEntry[];
   summary: CleanupScanSummary | null;
+  recommendedBytes: number | null;
   scanning: boolean;
   onScan: () => Promise<void>;
   onEntriesUpdated?: (items: CleanupRuleEntry[]) => void;
@@ -65,7 +66,7 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     height: '100%',
     gap: '12px',
-    overflow: 'hidden',
+    overflowY: 'auto',
   },
   toolbar: {
     display: 'flex',
@@ -98,10 +99,16 @@ const useStyles = makeStyles({
   },
   split: {
     display: 'grid',
-    gridTemplateColumns: '1fr 420px',
+    gridTemplateColumns: 'minmax(0, 1fr) minmax(300px, 420px)',
     gap: '12px',
     flex: 1,
-    minHeight: 0,
+    minHeight: '230px',
+    '@media (max-width: 1050px)': { gridTemplateColumns: 'minmax(0, 1fr) 42%' },
+    '@media (max-width: 800px)': {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+      gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+      minHeight: '510px',
+    },
   },
   listCard: {
     display: 'flex',
@@ -171,10 +178,11 @@ const useStyles = makeStyles({
     padding: '14px',
     gap: '10px',
     minHeight: 0,
-    overflow: 'hidden',
+    overflowY: 'auto',
   },
   fileList: {
     flex: 1,
+    minHeight: '96px',
     overflowY: 'auto',
     display: 'flex',
     flexDirection: 'column',
@@ -213,6 +221,8 @@ const useStyles = makeStyles({
   },
   footer: {
     display: 'flex',
+    flexWrap: 'wrap',
+    gap: '10px',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: '10px 16px',
@@ -326,6 +336,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
   lang,
   entries,
   summary,
+  recommendedBytes,
   scanning,
   onScan,
   onEntriesUpdated,
@@ -350,7 +361,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
     const init = new Set<string>();
     entries.forEach((e) => {
-      if (e.rule.level === 3 && !e.rule.is_system_task) init.add(e.rule.id);
+      if (isRecommendedRule(e.rule)) init.add(e.rule.id);
     });
     return init;
   });
@@ -367,7 +378,12 @@ export const SpaceRecycleView: React.FC<Props> = ({
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const [lockBusyKey, setLockBusyKey] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<CleanupReview | null>(null);
-  const [lastReport, setLastReport] = useState<CleanupExecutionReport | null>(null);
+  const [lastResult, setLastResult] = useState<{
+    report: CleanupExecutionReport;
+    diskChange: ReturnType<typeof measureSystemDiskChange>;
+  } | null>(null);
+  const lastReport = lastResult?.report;
+  const change = lastResult?.diskChange;
   const [reportOpen, setReportOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -419,7 +435,11 @@ export const SpaceRecycleView: React.FC<Props> = ({
   );
   const pendingScan = lang === 'zh' ? '待扫描' : 'Pending scan';
   const totalScanLabel = summary ? formatBytes(summary.cleanable_bytes) : pendingScan;
+  const recommendedLabel = recommendedBytes === null ? pendingScan : formatBytes(recommendedBytes);
   const selectedLabel = selectedBytes === null ? pendingScan : formatBytes(selectedBytes);
+  const deltaLabel = change
+    ? `${change.delta > 0 ? '+' : change.delta < 0 ? '−' : ''}${formatBytes(Math.abs(change.delta))}`
+    : (lang === 'zh' ? '无法测量' : 'Unavailable');
 
   const failedCount = lastReport?.outcomes.reduce((count, row) => count + row.failed_files, 0) ?? 0;
 
@@ -437,7 +457,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
     if (mode !== 'none') {
       entries.forEach((e) => {
         if (e.rule.is_system_task) return;
-        if (mode === 'recommended' && e.rule.level === 3) next.add(e.rule.id);
+        if (mode === 'recommended' && isRecommendedRule(e.rule)) next.add(e.rule.id);
         if (mode === 'standard' && e.rule.level >= 2) next.add(e.rule.id);
       });
     }
@@ -484,16 +504,16 @@ export const SpaceRecycleView: React.FC<Props> = ({
           setConfirmation(review);
         }
       } else if (action === 'execute' && planId) {
-        const { report, system } = await api.confirmCleanup(planId);
+        const { report, system, before_disk: before } = await api.confirmCleanup(planId);
         previewRequest.current?.abort();
         selectionRevision.current += 1;
         setPreviewItem(null);
-        setLastReport(report);
+        setLastResult({ report, diskChange: measureSystemDiskChange(before, system.system_disk) });
         setReportOpen(true);
         onExecuted(system);
       } else {
         const { report } = await api.simulateCleanup(ids);
-        setLastReport(report);
+        setLastResult({ report, diskChange: null });
         setReportOpen(true);
       }
     } catch (e) {
@@ -644,7 +664,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
     if (lv === 3)
       return (
         <Badge size="small" appearance="tint" color="success">
-          {lang === 'zh' ? 'L3 建议清理' : 'L3 Safe'}
+          {lang === 'zh' ? 'L3 建议清理' : 'L3 Recommended'}
         </Badge>
       );
     if (lv === 2)
@@ -687,8 +707,11 @@ export const SpaceRecycleView: React.FC<Props> = ({
                 : (lang === 'zh' ? '清理结果' : 'Cleanup results')}
             </MessageBarTitle>
             {lang === 'zh'
-              ? `${lastReport.dry_run ? '预计处理' : '已处理'} ${lastReport.total_deleted_files} 项 · 跳过 ${lastReport.total_skipped_files} 项 · 失败 ${failedCount} 项`
-              : `${lastReport.total_deleted_files} ${lastReport.dry_run ? 'planned' : 'processed'} · ${lastReport.total_skipped_files} skipped · ${failedCount} failed`}
+              ? `${lastReport.dry_run ? '预计处理' : '已处理'} ${lastReport.total_deleted_files} 项 (${formatBytes(lastReport.total_deleted_bytes)}) · 跳过 ${lastReport.total_skipped_files} 项 · 失败 ${failedCount} 项`
+              : `${lastReport.total_deleted_files} ${lastReport.dry_run ? 'planned' : 'processed'} (${formatBytes(lastReport.total_deleted_bytes)}) · ${lastReport.total_skipped_files} skipped · ${failedCount} failed`}
+            {!lastReport.dry_run && (lang === 'zh'
+              ? ` · 系统盘可用空间变化 ${deltaLabel}`
+              : ` · System drive free space change ${deltaLabel}`)}
             <Button size="small" appearance="subtle" onClick={() => setReportOpen(true)}>
               {lang === 'zh' ? '查看明细' : 'View Details'}
             </Button>
@@ -713,7 +736,7 @@ export const SpaceRecycleView: React.FC<Props> = ({
               : 'Scan Space'}
           </Button>
           <Button size="small" onClick={() => applyPreset('recommended')}>
-            {lang === 'zh' ? '推荐安全项 (L3)' : 'Recommended (L3)'}
+            {lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'}
           </Button>
           <Button size="small" onClick={() => applyPreset('standard')}>
             {lang === 'zh' ? '标准清理 (L2+L3)' : 'Standard (L2+L3)'}
@@ -1113,19 +1136,23 @@ export const SpaceRecycleView: React.FC<Props> = ({
       </div>
 
       <div className={styles.footer}>
-        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-          <Text size={300}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div className={styles.reviewMetrics}>
+            <Text>{lang === 'zh' ? '全部候选' : 'All candidates'} · {totalScanLabel}</Text>
+            <Text>{lang === 'zh' ? '推荐项 (L3)' : 'Recommended (L3)'} · {recommendedLabel}</Text>
+            <Text weight="bold" style={{ color: tokens.colorBrandForeground1 }}>
+              {lang === 'zh'
+                ? `已勾选 ${selectedEntries.length} 项 · ${selectedLabel}`
+                : `${selectedEntries.length} selected · ${selectedLabel}`}
+            </Text>
+          </div>
+          <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
             {lang === 'zh'
-              ? `可处理目标大小 · ${totalScanLabel}`
-              : `Target size · ${totalScanLabel}`}
-          </Text>
-          <Text size={300} weight="bold" style={{ color: tokens.colorBrandForeground1 }}>
-            {lang === 'zh'
-              ? `已勾选 ${selectedEntries.length} 项：${selectedLabel}`
-              : `Selected ${selectedEntries.length}: ${selectedLabel}`}
+              ? '每组按各盘合计，同一目标只计一次。推荐项不含系统任务。'
+              : 'Each total counts targets once across drives. Recommendations exclude system tasks.'}
           </Text>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <Button
             disabled={scanning || cleanupPhase !== null || selectedEntries.length === 0}
             onClick={() => void runCleanup('simulate')}
@@ -1164,7 +1191,16 @@ export const SpaceRecycleView: React.FC<Props> = ({
                   ? '仅处理本次核对时记录的目标。执行前会复核目标，已变更、移走或被占用的项目会跳过。计划有效期为 5 分钟。'
                   : 'Only targets recorded for this review are eligible. Changed, missing, or locked targets are skipped. This plan expires after 5 minutes.'}
               </Text>
-              {confirmation && <CleanupDetails lang={lang} report={confirmation.report} confirming />}
+              {confirmation && (
+                <>
+                  <div style={{ marginTop: 8 }}>
+                    <Text weight="semibold">
+                      {lang === 'zh' ? '各盘预计处理' : 'Planned across drives'} · {formatBytes(confirmation.report.total_deleted_bytes)}
+                    </Text>
+                  </div>
+                  <CleanupDetails lang={lang} report={confirmation.report} confirming />
+                </>
+              )}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" disabled={cleanupPhase !== null} onClick={dismissConfirmation}>
@@ -1194,7 +1230,30 @@ export const SpaceRecycleView: React.FC<Props> = ({
                 : (lang === 'zh' ? '清理结果明细' : 'Cleanup Details')}
             </DialogTitle>
             <DialogContent>
-              {lastReport && <CleanupDetails lang={lang} report={lastReport} />}
+              {lastReport && (
+                <>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <Text weight="semibold">
+                      {lastReport.dry_run
+                        ? (lang === 'zh' ? '各盘预计处理' : 'Planned across drives')
+                        : (lang === 'zh' ? '各盘已处理' : 'Processed across drives')}
+                      {' · '}{formatBytes(lastReport.total_deleted_bytes)}
+                    </Text>
+                    {!lastReport.dry_run && (
+                      <Text>
+                        {lang === 'zh' ? '系统盘可用空间变化' : 'System drive free space change'} · {deltaLabel}
+                        {change && ` (${change.root} ${formatBytes(change.before)} → ${formatBytes(change.after)})`}
+                      </Text>
+                    )}
+                    <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
+                      {lang === 'zh'
+                        ? '移入回收站的文件仍占用空间。其他磁盘读写也会影响执行前后测得的可用空间。'
+                        : 'Files in the Recycle Bin still take up space. Other disk activity can affect the free space measured before and after cleanup.'}
+                    </Text>
+                  </div>
+                  <CleanupDetails lang={lang} report={lastReport} />
+                </>
+              )}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={() => setReportOpen(false)}>

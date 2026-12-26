@@ -482,8 +482,15 @@ fn apply_captured_actions(
         }
     }
 
-    let snapshot = if let Some(snapshot) = snapshot {
+    let mut warnings = Vec::new();
+    let snapshot = if let Some(mut snapshot) = snapshot {
         if manager.has_changes(&snapshot)? {
+            if let Err(error) = manager.record_applied(&mut snapshot) {
+                warnings.push(format!(
+                    "已保留原始快照，但未能记录修改后的状态。回滚前需手动核对。 / Post-write verification unavailable for {}: {error:#}",
+                    snapshot.id
+                ));
+            }
             Some(snapshot)
         } else {
             manager.discard(&snapshot)?;
@@ -493,7 +500,6 @@ fn apply_captured_actions(
         None
     };
 
-    let mut warnings = Vec::new();
     let mut sent = Vec::new();
     for action in actions.iter().filter(|action| is_notification(action)) {
         if let Some(notification) = ShellRefresh::from_action(action) {

@@ -114,6 +114,11 @@ try {
             $history[0].records[0].previous.vtype -cne 'REG_DWORD') {
             throw 'Could not read the v2.0.0 registry snapshot.'
         }
+        $comparison = & $cli snapshot preview release-smoke-snapshot | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or !$comparison.fingerprint -or $comparison.entries.Count -ne 1 -or
+            $null -ne $comparison.entries[0].applied -or $comparison.entries[0].status -notin @('unverified', 'unchanged')) {
+            throw 'The packaged CLI did not identify a legacy snapshot during read-only preview.'
+        }
         $messages = @(
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1"}}}',
             '{"jsonrpc":"2.0","method":"notifications/initialized"}',

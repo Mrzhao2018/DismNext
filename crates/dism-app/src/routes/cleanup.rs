@@ -119,7 +119,11 @@ pub(super) fn handle(
                 plan
             };
             let report = plan.confirm(&lease);
-            Ok(serde_json::json!({ "report": report, "system": SystemInfo::collect() }))
+            Ok(serde_json::json!({
+                "report": report,
+                "before_disk": sys.system_disk,
+                "system": SystemInfo::collect()
+            }))
         }
         (&Method::Post, "/api/cleanup/discard-review") => {
             let payload: CleanupPlanReq = read_json_body(req)?;

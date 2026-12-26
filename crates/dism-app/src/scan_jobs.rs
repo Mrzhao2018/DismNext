@@ -84,11 +84,24 @@ pub struct ScanJobs<P: JobProgress = ScanProgress> {
 struct JobState<P> {
     sequence: u64,
     active: HashMap<ScanLane, Arc<Job<P>>>,
-    finished: VecDeque<(u64, Arc<Finished>)>,
+    finished: VecDeque<(JobInfo, Arc<Finished>)>,
+}
+
+#[derive(Clone, Default, Serialize)]
+pub struct JobLabel {
+    pub request_id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Serialize)]
+struct JobInfo {
+    id: u64,
+    #[serde(flatten)]
+    label: JobLabel,
 }
 
 struct Job<P> {
-    id: u64,
+    info: JobInfo,
     observable: bool,
     progress: P,
 }
@@ -120,7 +133,9 @@ impl<P: JobProgress> Reservation<P> {
                 },
             }
         };
-        state.finished.push_back((self.job.id, Arc::new(outcome)));
+        state
+            .finished
+            .push_back((self.job.info.clone(), Arc::new(outcome)));
         if state.finished.len() > MAX_FINISHED_JOBS {
             state.finished.pop_front();
         }
@@ -134,7 +149,7 @@ impl<P: JobProgress> Drop for Reservation<P> {
         if state
             .active
             .get(&self.lane)
-            .is_some_and(|job| job.id == self.job.id)
+            .is_some_and(|job| Arc::ptr_eq(job, &self.job))
         {
             state.active.remove(&self.lane);
         }
@@ -146,15 +161,22 @@ impl<P: JobProgress> ScanJobs<P> {
         !self.state.lock().unwrap().active.is_empty()
     }
 
-    fn reserve(self: &Arc<Self>, lane: ScanLane, observable: bool) -> Result<Reservation<P>> {
+    fn reserve(
+        self: &Arc<Self>,
+        lane: ScanLane,
+        label: Option<JobLabel>,
+    ) -> Result<Reservation<P>> {
         let mut state = self.state.lock().unwrap();
         if state.active.contains_key(&lane) {
             return Err(ScanBusy(P::KIND).into());
         }
         state.sequence += 1;
         let job = Arc::new(Job {
-            id: state.sequence,
-            observable,
+            observable: label.is_some(),
+            info: JobInfo {
+                id: state.sequence,
+                label: label.unwrap_or_default(),
+            },
             progress: P::default(),
         });
         state.active.insert(lane, Arc::clone(&job));
@@ -170,7 +192,7 @@ impl<P: JobProgress> ScanJobs<P> {
         lane: ScanLane,
         task: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let _reservation = self.reserve(lane, false)?;
+        let _reservation = self.reserve(lane, None)?;
         task()
     }
 
@@ -178,7 +200,7 @@ impl<P: JobProgress> ScanJobs<P> {
         self: &Arc<Self>,
         task: impl FnOnce(&P) -> Result<T>,
     ) -> Result<T> {
-        let reservation = self.reserve(ScanLane::Default, false)?;
+        let reservation = self.reserve(ScanLane::Default, None)?;
         task(&reservation.job.progress)
     }
 
@@ -187,8 +209,17 @@ impl<P: JobProgress> ScanJobs<P> {
         lane: ScanLane,
         task: impl FnOnce(&P) -> Result<Value> + Send + 'static,
     ) -> Result<u64> {
-        let reservation = self.reserve(lane, true)?;
-        let id = reservation.job.id;
+        self.start_named(lane, JobLabel::default(), task)
+    }
+
+    pub fn start_named(
+        self: &Arc<Self>,
+        lane: ScanLane,
+        label: JobLabel,
+        task: impl FnOnce(&P) -> Result<Value> + Send + 'static,
+    ) -> Result<u64> {
+        let reservation = self.reserve(lane, Some(label))?;
+        let id = reservation.job.info.id;
         std::thread::Builder::new()
             .name(format!("{}-{id}", P::KIND))
             .spawn(move || {
@@ -204,7 +235,7 @@ impl<P: JobProgress> ScanJobs<P> {
         if let Some(job) = state
             .active
             .values()
-            .find(|job| job.observable && job.id == id)
+            .find(|job| job.observable && job.info.id == id)
         {
             let phase = if job.progress.is_cancelled() {
                 "cancelling"
@@ -216,7 +247,7 @@ impl<P: JobProgress> ScanJobs<P> {
         let finished = state
             .finished
             .iter()
-            .find(|(job_id, _)| *job_id == id)
+            .find(|(info, _)| info.id == id)
             .map(|(_, outcome)| Arc::clone(outcome))
             .ok_or_else(|| anyhow!("{} {id} is no longer available", P::KIND))?;
         drop(state);
@@ -228,13 +259,28 @@ impl<P: JobProgress> ScanJobs<P> {
         if let Some(job) = state
             .active
             .values()
-            .find(|job| job.observable && job.id == id)
+            .find(|job| job.observable && job.info.id == id)
         {
             job.progress.cancel();
-        } else if !state.finished.iter().any(|(job_id, _)| *job_id == id) {
+        } else if !state.finished.iter().any(|(info, _)| info.id == id) {
             return Err(anyhow!("{} {id} is no longer available", P::KIND));
         }
         Ok(())
+    }
+}
+
+impl ScanJobs<MaintenanceProgress> {
+    // Capture active and recently finished identities under one lock. A job can
+    // finish during a page reload, before the new page has learned its numeric ID.
+    pub fn maintenance_jobs(&self) -> Value {
+        let state = self.state.lock().unwrap();
+        let active = state
+            .active
+            .get(&ScanLane::Default)
+            .filter(|job| job.observable)
+            .map(|job| &job.info);
+        let recent: Vec<_> = state.finished.iter().rev().map(|(info, _)| info).collect();
+        json!({ "active": active, "recent": recent })
     }
 }
 
@@ -244,7 +290,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    fn wait_for_state(jobs: &ScanJobs, id: u64, expected: &str) -> Value {
+    fn wait_for_state<P: JobProgress>(jobs: &ScanJobs<P>, id: u64, expected: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let status = jobs.status(id).unwrap();
@@ -257,6 +303,46 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn reconnect_finds_the_same_maintenance_job_even_if_it_finishes_during_reload() {
+        let jobs = Arc::new(ScanJobs::<MaintenanceProgress>::default());
+        let idle = json!({ "active": null, "recent": [] });
+        assert_eq!(jobs.maintenance_jobs(), idle);
+        jobs.run_inline_with_progress(|_| {
+            assert_eq!(jobs.maintenance_jobs(), idle);
+            Ok(())
+        })
+        .unwrap();
+
+        let (release, wait) = mpsc::channel();
+        let label = JobLabel {
+            request_id: "one".into(),
+            title: "DISM 检查".into(),
+        };
+        let id = jobs
+            .start_named(ScanLane::Default, label, move |progress| {
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(progress.is_cancelled());
+                Err(MaintenanceCancelled.into())
+            })
+            .unwrap();
+        let info = json!({ "id": id, "request_id": "one", "title": "DISM 检查" });
+        let discovered = jobs.maintenance_jobs();
+        assert_eq!(discovered["active"], info);
+        assert_eq!(discovered["recent"], json!([]));
+        let found = discovered["active"]["id"].as_u64().unwrap();
+        assert_eq!(jobs.status(found).unwrap()["state"], "running");
+        jobs.cancel(found).unwrap();
+        assert_eq!(jobs.status(found).unwrap()["state"], "cancelling");
+        assert_eq!(jobs.maintenance_jobs()["active"], info);
+        release.send(()).unwrap();
+        wait_for_state(&jobs, found, "cancelled");
+        assert_eq!(
+            jobs.maintenance_jobs(),
+            json!({ "active": null, "recent": [info] })
+        );
     }
 
     #[test]

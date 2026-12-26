@@ -9,7 +9,8 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { ArrowUndo24Regular, History24Regular } from '@fluentui/react-icons';
-import { Lang, OptimizationGroupStatus, RegistrySnapshot, api, pickText } from '../api';
+import { Lang, OptimizationGroupStatus, RegistrySnapshot, RestorePreview, api, pickText } from '../api';
+import { RestoreDialog } from './RestoreDialog';
 
 interface Props {
   lang: Lang;
@@ -58,6 +59,7 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusSmall,
     backgroundColor: tokens.colorNeutralBackground1,
     color: tokens.colorNeutralForeground2,
+    overflowWrap: 'anywhere',
   },
 });
 
@@ -72,12 +74,31 @@ export const SnapshotView: React.FC<Props> = ({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const handleRestore = async (id: string) => {
+  const [review, setReview] = useState<{ snapshot: RegistrySnapshot; preview: RestorePreview } | null>(null);
+
+  const handlePreview = async (snapshot: RegistrySnapshot) => {
+    setBusyId(snapshot.id);
+    setMsg(null);
+    setErr(null);
+    try {
+      const preview = await api.previewSnapshot(snapshot.id);
+      setReview({ snapshot, preview });
+    } catch (e) {
+      setReview(null);
+      setErr(String(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRestore = async (confirmed: boolean) => {
+    if (!review || busyId) return;
+    const id = review.snapshot.id;
     setBusyId(id);
     setMsg(null);
     setErr(null);
     try {
-      const res = await api.restoreSnapshot(id);
+      const res = await api.restoreSnapshot(id, review.preview.fingerprint, confirmed);
       onGroupsUpdated(res.groups);
       await onRefresh();
       setMsg(
@@ -88,6 +109,7 @@ export const SnapshotView: React.FC<Props> = ({
     } catch (e) {
       setErr(String(e));
     } finally {
+      setReview(null);
       setBusyId(null);
     }
   };
@@ -110,16 +132,16 @@ export const SnapshotView: React.FC<Props> = ({
           <History24Regular />
           <div>
             <Text size={400} weight="bold" block>
-              {lang === 'zh' ? '注册表快照与一键回滚中心' : 'Registry Snapshot & Rollback Center'}
+              {lang === 'zh' ? '注册表快照与回滚' : 'Registry Snapshots & Rollback'}
             </Text>
             <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
               {lang === 'zh'
-                ? '每次修改系统优化项前均自动记录原始键值，随时可无损恢复'
-                : 'Original registry states are saved automatically before every optimization change.'}
+                ? '回滚前请核对原值、优化后的值和当前值。检测到后续修改时，将暂停整份快照的回滚。'
+                : 'Review original, applied and current values. A conflict blocks the entire snapshot.'}
             </Text>
           </div>
         </div>
-        <Button onClick={() => onRefresh()}>
+        <Button disabled={busyId !== null} onClick={() => onRefresh()}>
           {lang === 'zh' ? '刷新快照列表' : 'Refresh'}
         </Button>
       </div>
@@ -154,23 +176,23 @@ export const SnapshotView: React.FC<Props> = ({
                 <Button
                   appearance="primary"
                   icon={<ArrowUndo24Regular />}
-                  disabled={busyId === s.id}
-                  onClick={() => handleRestore(s.id)}
+                  disabled={busyId !== null}
+                  onClick={() => void handlePreview(s)}
                 >
                   {busyId === s.id
                     ? lang === 'zh'
-                      ? '回滚中...'
-                      : 'Restoring...'
+                      ? '处理中…'
+                      : 'Working…'
                     : lang === 'zh'
-                    ? '一键回滚'
-                    : 'Rollback'}
+                    ? '预览回滚'
+                    : 'Preview rollback'}
                 </Button>
               </div>
               <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                {s.id} · {s.created_at} · {s.records.length}{' '}
+                {s.id} · {s.created_at} · {s.records.filter((rec) => rec.kind !== 'ShellRefresh').length}{' '}
                 {lang === 'zh' ? '条键值记录' : 'registry records'}
               </Text>
-              {s.records.slice(0, 6).map((rec, idx) => (
+              {s.records.filter((rec) => rec.kind !== 'ShellRefresh').slice(0, 6).map((rec, idx) => (
                 <div key={idx} className={styles.recItem}>
                   [{rec.kind}] {rec.key}
                   {rec.value_name !== undefined ? ` -> "${rec.value_name || '(Default)'}"` : ''}
@@ -180,6 +202,17 @@ export const SnapshotView: React.FC<Props> = ({
           ))
         )}
       </div>
+      {review && (
+        <RestoreDialog
+          lang={lang}
+          snapshot={review.snapshot}
+          preview={review.preview}
+          busy={busyId !== null}
+          onClose={() => setReview(null)}
+          onRefresh={() => void handlePreview(review.snapshot)}
+          onRestore={(confirmed) => void handleRestore(confirmed)}
+        />
+      )}
     </div>
   );
 };

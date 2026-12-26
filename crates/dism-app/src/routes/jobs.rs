@@ -1,5 +1,5 @@
 use super::{parse_query_param, read_json_body, unknown_endpoint};
-use crate::scan_jobs::ScanLane;
+use crate::scan_jobs::{JobLabel, ScanLane};
 use crate::state::AppState;
 use crate::state::MaintenanceGuard;
 use anyhow::Result;
@@ -56,15 +56,19 @@ pub(super) fn handle(
 ) -> Result<serde_json::Value> {
     match (req.method(), path) {
         (&Method::Post, "/api/maintenance/start") => {
-            let request: MaintenanceRequest = read_json_body(req)?;
+            let payload: StartMaintenanceRequest = read_json_body(req)?;
+            let label = payload.label()?;
+            let request = payload.request;
             let app = Arc::clone(state);
-            let id = state
-                .maintenance_jobs
-                .start(ScanLane::Default, move |progress| {
-                    run_maintenance(&app, request, progress)
-                })?;
+            let id =
+                state
+                    .maintenance_jobs
+                    .start_named(ScanLane::Default, label, move |progress| {
+                        run_maintenance(&app, request, progress)
+                    })?;
             Ok(serde_json::json!({ "id": id }))
         }
+        (&Method::Get, "/api/maintenance/active") => Ok(state.maintenance_jobs.maintenance_jobs()),
         (&Method::Get, "/api/maintenance/status") => {
             let id = parse_query_param(query, "id")
                 .ok_or_else(|| anyhow::anyhow!("Missing ?id= parameter"))?
@@ -166,6 +170,49 @@ pub(super) enum MaintenanceRequest {
     Rescue { action_id: String },
 }
 
+#[derive(Deserialize)]
+struct StartMaintenanceRequest {
+    #[serde(flatten)]
+    request: MaintenanceRequest,
+    #[serde(default)]
+    request_id: String,
+    #[serde(default)]
+    title: String,
+}
+
+impl StartMaintenanceRequest {
+    fn label(&self) -> Result<JobLabel> {
+        // Old clients send only the operation. Display metadata never controls
+        // which operation runs, nor does it authorize queries or cancellation.
+        let request_id = if self.request_id.is_empty() {
+            crate::request_security::new_session_token()?
+        } else {
+            anyhow::ensure!(
+                self.request_id.len() <= 64,
+                "Invalid maintenance request ID"
+            );
+            self.request_id.clone()
+        };
+        let title = if self.title.trim().is_empty() {
+            match &self.request {
+                MaintenanceRequest::Feature { name, .. } => name,
+                MaintenanceRequest::SystemTask { task_id } => task_id,
+                MaintenanceRequest::Rescue { action_id } => action_id,
+            }
+        } else {
+            self.title.trim()
+        };
+        Ok(JobLabel {
+            request_id,
+            title: title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(160)
+                .collect(),
+        })
+    }
+}
+
 pub(super) fn run_maintenance(
     state: &AppState,
     request: MaintenanceRequest,
@@ -190,5 +237,32 @@ pub(super) fn run_maintenance(
         MaintenanceRequest::Rescue { action_id } => Ok(serde_json::to_value(
             run_rescue_action_with_progress(&action_id, progress)?,
         )?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn maintenance_labels_are_optional_and_do_not_change_the_request() {
+        let legacy: StartMaintenanceRequest = serde_json::from_value(json!({
+            "kind": "system_task", "task_id": "component_cleanup"
+        }))
+        .unwrap();
+        let label = legacy.label().unwrap();
+        assert_eq!(label.title, "component_cleanup");
+        assert!(!label.request_id.is_empty());
+        let payload: StartMaintenanceRequest = serde_json::from_value(json!({
+            "kind": "feature", "name": "NetFx3", "enabled": true,
+            "title": ".NET 3.5", "request_id": "abc"
+        }))
+        .unwrap();
+        assert_eq!(payload.label().unwrap().title, ".NET 3.5");
+        assert_eq!(payload.label().unwrap().request_id, "abc");
+        assert!(
+            matches!(payload.request, MaintenanceRequest::Feature { name, enabled: true } if name == "NetFx3")
+        );
     }
 }

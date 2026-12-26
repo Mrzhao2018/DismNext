@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -35,6 +35,7 @@ import { ScanStatusBar } from './ScanStatusBar';
 import { MaintenanceProvider, MaintenanceStatusBar } from './MaintenanceJobs';
 import { useScanJob } from './useScanJob';
 import { navigationLabel } from './i18n';
+import { calculateRecommendedBytes } from './cleanupSelection';
 
 const SpaceRecycleView = lazy(() =>
   import('./views/SpaceRecycleView').then((m) => ({ default: m.SpaceRecycleView }))
@@ -269,14 +270,13 @@ const AppShell: React.FC<{
     }
   };
 
-  const reclaimableBytes = cleanupSummary?.cleanable_bytes ?? 0;
+  const recommendedBytes = useMemo(
+    () => cleanupEntries && calculateRecommendedBytes(cleanupEntries, cleanupSummary),
+    [cleanupEntries, cleanupSummary]
+  );
 
   const disk = sysPayload?.system.system_disk;
   const usedPct = disk && disk.total_bytes > 0 ? (disk.used_bytes / disk.total_bytes) * 100 : 0;
-  const reclaimPct =
-    disk && disk.total_bytes > 0
-      ? Math.min(usedPct, (reclaimableBytes / disk.total_bytes) * 100)
-      : 0;
 
   const resourceFeedback = (label: string, error: string | null, retry: () => Promise<void>) => (
     error ? (
@@ -487,20 +487,12 @@ const AppShell: React.FC<{
                   <Text size={200} weight="semibold">
                     {disk.root} {formatBytes(disk.free_bytes)}{' '}
                     {lang === 'zh' ? '可用 / 共' : 'free of'} {formatBytes(disk.total_bytes)}
-                    {reclaimableBytes > 0 &&
-                      ` (${lang === 'zh' ? '可释放' : 'reclaimable'} ${formatBytes(reclaimableBytes)})`}
                   </Text>
                   <div className={styles.diskBarTrack}>
                     <div
                       style={{
-                        width: `${Math.max(0, usedPct - reclaimPct)}%`,
+                        width: `${usedPct}%`,
                         backgroundColor: tokens.colorBrandBackground,
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: `${reclaimPct}%`,
-                        backgroundColor: tokens.colorPaletteGreenBackground3,
                       }}
                     />
                   </div>
@@ -534,6 +526,7 @@ const AppShell: React.FC<{
                 lang={lang}
                 entries={cleanupEntries}
                 summary={cleanupSummary}
+                recommendedBytes={recommendedBytes}
                 scanning={scanning}
                 onScan={handleScan}
                 onEntriesUpdated={(items) => setCleanupData({ items, summary: null })}
@@ -570,7 +563,8 @@ const AppShell: React.FC<{
                 lang={lang}
                 sysPayload={sysPayload}
                 cleanupEntries={cleanupEntries}
-                reclaimableBytes={cleanupSummary?.cleanable_bytes ?? null}
+                candidateBytes={cleanupSummary?.cleanable_bytes ?? null}
+                recommendedBytes={recommendedBytes}
                 snapshotCount={snapshots?.length ?? null}
                 scanning={scanning}
                 onScanCleanup={handleScan}

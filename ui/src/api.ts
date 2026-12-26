@@ -180,12 +180,32 @@ export interface OptimizationGroupStatus {
   items: OptimizationItemStatus[];
 }
 
-export interface SnapshotRecord {
-  kind: 'ValueState' | 'KeyTreeState';
+export type SnapshotRecord = { kind: 'ShellRefresh'; refresh: string } | {
+  kind: 'ValueState' | 'KeyTreeState' | 'MissingKey';
   key: string;
   value_name?: string;
   sam: number;
-  previous: unknown;
+  previous?: unknown;
+};
+
+export type RegistryState =
+  | { kind: 'missing' }
+  | { kind: 'value'; display: string; digest: string }
+  | { kind: 'tree'; values: number; subkeys: number; digest: string };
+
+export interface RestoreEntry {
+  key: string;
+  value_name: string | null;
+  sam: number;
+  previous: RegistryState;
+  applied: RegistryState | null;
+  current: RegistryState;
+  status: 'ready' | 'unchanged' | 'conflict' | 'unverified';
+}
+
+export interface RestorePreview {
+  fingerprint: string;
+  entries: RestoreEntry[];
 }
 
 export interface RegistrySnapshot {
@@ -708,6 +728,12 @@ export interface MaintenanceProgress {
   output: string;
 }
 
+export interface MaintenanceJob {
+  id: number;
+  request_id: string;
+  title: string;
+}
+
 export interface OrphanDirEntry {
   name: string;
   path: string;
@@ -788,6 +814,7 @@ export interface HealthReportPayload {
   disk_free_bytes: number;
   disk_used_bytes: number;
   reclaimable_bytes: number;
+  recommended_bytes: number;
   outdated_drivers_count: number;
   outdated_drivers_bytes: number;
   orphaned_installer_count: number;
@@ -822,7 +849,7 @@ export const api = {
       body: JSON.stringify({ rule_ids }),
     }),
   confirmCleanup: (plan_id: string) =>
-    reqJson<{ report: CleanupExecutionReport; system: SystemInfo }>('/api/cleanup/confirm', {
+    reqJson<{ report: CleanupExecutionReport; before_disk: DiskStats; system: SystemInfo }>('/api/cleanup/confirm', {
       method: 'POST',
       body: JSON.stringify({ plan_id }),
     }),
@@ -841,12 +868,17 @@ export const api = {
       body: JSON.stringify({ item_id, scope, value }),
     }),
   getSnapshots: () => reqJson<{ snapshots: RegistrySnapshot[] }>('/api/snapshots'),
-  restoreSnapshot: (snapshot_id: string) =>
+  previewSnapshot: (snapshot_id: string) =>
+    reqJson<RestorePreview>('/api/snapshots/preview', {
+      method: 'POST',
+      body: JSON.stringify({ snapshot_id }),
+    }),
+  restoreSnapshot: (snapshot_id: string, fingerprint: string, allow_unverified: boolean) =>
     reqJson<{ restored: RegistrySnapshot; groups: OptimizationGroupStatus[] }>(
       '/api/snapshots/restore',
       {
         method: 'POST',
-        body: JSON.stringify({ snapshot_id }),
+        body: JSON.stringify({ snapshot_id, fingerprint, allow_unverified }),
       }
     ),
   getDiskPresets: () => reqJson<{ presets: DiskPreset[] }>('/api/diskmap/presets'),
@@ -910,13 +942,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ published_names }),
     }),
-  startMaintenance: (request: MaintenanceRequest) => reqJson<{ id: number }>('/api/maintenance/start', {
+  startMaintenance: (request: MaintenanceRequest, title: string, request_id: string) => reqJson<{ id: number }>('/api/maintenance/start', {
     method: 'POST',
-    body: JSON.stringify(request),
+    signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ ...request, title, request_id }),
   }),
-  getMaintenanceStatus: <T>(id: number) => reqJson<JobStatus<T, MaintenanceProgress>>(`/api/maintenance/status?id=${id}`),
+  getActiveMaintenance: () => reqJson<{ active: MaintenanceJob | null; recent: MaintenanceJob[] }>(
+    '/api/maintenance/active', { signal: AbortSignal.timeout(10_000) }),
+  getMaintenanceStatus: <T>(id: number) => reqJson<JobStatus<T, MaintenanceProgress>>(
+    `/api/maintenance/status?id=${id}`, { signal: AbortSignal.timeout(10_000) }),
   cancelMaintenance: (id: number) => reqJson<{ ok: boolean }>('/api/maintenance/cancel', {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({ id }),
   }),
   getFeatures: () => reqJson<{ features: WindowsFeatureInfo[] }>('/api/features/list'),

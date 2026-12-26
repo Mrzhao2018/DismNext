@@ -307,8 +307,8 @@ export const OptimizationView: React.FC<Props> = ({
         title: lang === 'zh' ? `导入配方：${file.name}` : `Import Profile: ${file.name}`,
         description:
           lang === 'zh'
-            ? `包含 ${parsed.entries.length} 项配置，应用前将为每项自动生成可回滚快照。`
-            : `Contains ${parsed.entries.length} entries; snapshots will be created before applying.`,
+            ? `包含 ${parsed.entries.length} 项配置，本次注册表修改将合并到一份快照中。`
+            : `Contains ${parsed.entries.length} entries. Registry changes will share one snapshot.`,
         entries: parsed.entries,
       });
     } catch (err) {

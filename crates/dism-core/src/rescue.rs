@@ -1,5 +1,5 @@
 use crate::file_stamp::{delete_open_target, open_for_verification};
-use crate::maintenance::{run_system_command, MaintenanceProgress};
+use crate::maintenance::{run_system_command, MaintenanceCancelled, MaintenanceProgress};
 use crate::win_util::{
     has_reparse_point_in_ancestors, pin_directory, CREATE_NO_WINDOW, FILE_ATTRIBUTE_REPARSE_POINT,
 };
@@ -180,9 +180,7 @@ fn run_rescue_action_impl(
     action_id: &str,
     progress: Option<&MaintenanceProgress>,
 ) -> Result<RescueActionOutcome> {
-    if let Some(progress) = progress {
-        progress.check()?;
-    }
+    check_progress(progress)?;
     let sys = crate::sysinfo::SystemInfo::collect();
 
     match action_id.trim() {
@@ -191,17 +189,18 @@ fn run_rescue_action_impl(
             let mut removed = 0usize;
             if !local_app.is_empty() {
                 let single = PathBuf::from(&local_app).join("IconCache.db");
-                if remove_unlocked_regular_file(&single) {
+                if remove_unlocked_regular_file(&single, progress)? {
                     removed += 1;
                 }
                 let explorer_dir = PathBuf::from(&local_app).join(r"Microsoft\Windows\Explorer");
                 if !has_reparse_point_in_ancestors(&explorer_dir, true) {
                     if let Ok(rd) = fs::read_dir(&explorer_dir) {
                         for entry in rd.flatten() {
+                            check_progress(progress)?;
                             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                             if (name.starts_with("iconcache") || name.starts_with("thumbcache"))
                                 && name.ends_with(".db")
-                                && remove_unlocked_regular_file(&entry.path())
+                                && remove_unlocked_regular_file(&entry.path(), progress)?
                             {
                                 removed += 1;
                             }
@@ -209,6 +208,7 @@ fn run_rescue_action_impl(
                     }
                 }
             }
+            check_progress(progress)?;
             unsafe {
                 SHChangeNotify(
                     SHCNE_ASSOCCHANGED as i32,
@@ -247,37 +247,8 @@ fn run_rescue_action_impl(
         }
         "reset_windows_update" => {
             require_admin(&sys, "Resetting Windows Update cache")?;
-            if let Some(progress) = progress {
-                progress.check()?;
-            }
             let dl_dir = crate::system_tools::windows_dir()?.join(r"SoftwareDistribution\Download");
-            let wuauserv_running = is_service_running("wuauserv");
-            let bits_running = is_service_running("bits");
-            let mut notes = Vec::new();
-            if wuauserv_running {
-                if let Err(err) = exec_simple("net.exe", &["stop", "wuauserv"], progress) {
-                    notes.push(format!("stop wuauserv warning: {err}"));
-                }
-            }
-            if bits_running {
-                if let Err(err) = exec_simple("net.exe", &["stop", "bits"], progress) {
-                    notes.push(format!("stop bits warning: {err}"));
-                }
-            }
-
-            let deleted = purge_unlocked_contents(&dl_dir);
-
-            if bits_running {
-                if let Err(err) = exec_simple("net.exe", &["start", "bits"], None) {
-                    notes.push(format!("start bits warning: {err}"));
-                }
-            }
-            if wuauserv_running {
-                if let Err(err) = exec_simple("net.exe", &["start", "wuauserv"], None) {
-                    notes.push(format!("start wuauserv warning: {err}"));
-                }
-            }
-            let deleted = deleted?;
+            let (deleted, notes) = purge_service_cache(&dl_dir, &["wuauserv", "bits"], progress)?;
             let mut summary = format!(
                 "Windows Update cache cleanup cleared {} cached download entries in {}.",
                 deleted,
@@ -297,24 +268,8 @@ fn run_rescue_action_impl(
         }
         "clear_print_spooler" => {
             require_admin(&sys, "Clearing Print Spooler queue")?;
-            if let Some(progress) = progress {
-                progress.check()?;
-            }
             let spool_dir = crate::system_tools::system32_dir()?.join(r"spool\PRINTERS");
-            let spooler_running = is_service_running("Spooler");
-            let mut notes = Vec::new();
-            if spooler_running {
-                if let Err(err) = exec_simple("net.exe", &["stop", "Spooler"], progress) {
-                    notes.push(format!("stop Spooler warning: {err}"));
-                }
-            }
-            let deleted = purge_unlocked_contents(&spool_dir);
-            if spooler_running {
-                if let Err(err) = exec_simple("net.exe", &["start", "Spooler"], None) {
-                    notes.push(format!("start Spooler warning: {err}"));
-                }
-            }
-            let deleted = deleted?;
+            let (deleted, notes) = purge_service_cache(&spool_dir, &["Spooler"], progress)?;
             let mut summary = format!("Print Spooler cleared {} stuck spool file(s).", deleted);
             if !notes.is_empty() {
                 summary.push('\n');
@@ -399,22 +354,31 @@ fn is_service_running(name: &str) -> bool {
     }
 }
 
-fn remove_unlocked_regular_file(path: &Path) -> bool {
+fn check_progress(progress: Option<&MaintenanceProgress>) -> Result<()> {
+    progress.map_or(Ok(()), MaintenanceProgress::check)
+}
+
+fn remove_unlocked_regular_file(
+    path: &Path,
+    progress: Option<&MaintenanceProgress>,
+) -> Result<bool> {
+    check_progress(progress)?;
     let Some(parent) = path.parent() else {
-        return false;
+        return Ok(false);
     };
     let Ok(_parents) = pin_directory(parent, false) else {
-        return false;
+        return Ok(false);
     };
     let Ok(file) = open_for_verification(path, false, DELETE, FILE_SHARE_READ) else {
-        return false;
+        return Ok(false);
     };
     let Ok(meta) = file.metadata() else {
-        return false;
+        return Ok(false);
     };
-    meta.is_file()
+    check_progress(progress)?;
+    Ok(meta.is_file()
         && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0
-        && delete_open_target(&file, false).is_ok()
+        && delete_open_target(&file, false).is_ok())
 }
 
 fn exec_simple(
@@ -433,7 +397,55 @@ fn exec_simple(
     }
 }
 
-fn purge_unlocked_contents(dir: &Path) -> Result<usize> {
+fn purge_service_cache(
+    dir: &Path,
+    services: &[&str],
+    progress: Option<&MaintenanceProgress>,
+) -> Result<(usize, Vec<String>)> {
+    let running: Vec<_> = services
+        .iter()
+        .copied()
+        .filter(|name| is_service_running(name))
+        .collect();
+    purge_with_stopped_services(dir, &running, progress, |verb, name, progress| {
+        exec_simple("net.exe", &[verb, name], progress).map(drop)
+    })
+}
+
+fn purge_with_stopped_services(
+    dir: &Path,
+    running: &[&str],
+    progress: Option<&MaintenanceProgress>,
+    mut net: impl FnMut(&str, &str, Option<&MaintenanceProgress>) -> Result<()>,
+) -> Result<(usize, Vec<String>)> {
+    let mut notes = Vec::new();
+    let mut restart = Vec::new();
+    let deleted = (|| {
+        for &name in running {
+            check_progress(progress)?;
+            // A cancelled net.exe may already have sent the stop request.
+            restart.push(name);
+            if let Err(err) = net("stop", name, progress) {
+                if err.is::<MaintenanceCancelled>() {
+                    return Err(err);
+                }
+                notes.push(format!("stop {name} warning: {err}"));
+            }
+        }
+        purge_unlocked_contents(dir, || check_progress(progress))
+    })();
+
+    // Even when stopping or purging failed, restore services without cancellation.
+    for name in restart.into_iter().rev() {
+        if let Err(err) = net("start", name, None) {
+            notes.push(format!("start {name} warning: {err}"));
+        }
+    }
+    Ok((deleted?, notes))
+}
+
+fn purge_unlocked_contents(dir: &Path, check: impl Fn() -> Result<()>) -> Result<usize> {
+    check()?;
     let _parents = match pin_directory(dir, false) {
         Ok(handles) => handles,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -441,12 +453,14 @@ fn purge_unlocked_contents(dir: &Path) -> Result<usize> {
             return Err(error).with_context(|| format!("Could not open {}", dir.display()))
         }
     };
-    Ok(purge_children(dir)?)
+    purge_children(dir, &check)
 }
 
-fn purge_children(dir: &Path) -> io::Result<usize> {
+fn purge_children(dir: &Path, check: &impl Fn() -> Result<()>) -> Result<usize> {
+    check()?;
     let mut removed = 0;
     for entry in fs::read_dir(dir)?.flatten() {
+        check()?;
         let path = entry.path();
         let Ok(file) = open_for_verification(&path, true, DELETE, FILE_SHARE_READ) else {
             continue;
@@ -459,14 +473,16 @@ fn purge_children(dir: &Path) -> io::Result<usize> {
         }
         let directory = metadata.is_dir();
         let child_removed = if directory {
-            match purge_children(&path) {
+            match purge_children(&path, check) {
                 Ok(count) => count,
-                Err(_) => continue,
+                Err(err) if err.is::<io::Error>() => continue,
+                Err(err) => return Err(err),
             }
         } else {
             0
         };
         removed += child_removed;
+        check()?;
         if (directory || metadata.is_file()) && delete_open_target(&file, directory).is_ok() {
             removed += 1;
         }
@@ -496,6 +512,13 @@ mod tests {
     use super::*;
     use std::os::windows::fs::OpenOptionsExt;
 
+    fn temp_root(test: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("dismnext-rescue-{test}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
     #[test]
     fn test_rescue_validation_and_wmi_time_format() {
         assert_eq!(
@@ -507,10 +530,10 @@ mod tests {
 
     #[test]
     fn purge_removes_unlocked_entries_and_keeps_locked_files() {
-        let root = std::env::temp_dir().join(format!("dismnext-rescue-{}", std::process::id()));
+        let root = temp_root("locked");
         let folder = root.join("nested");
         let locked_path = root.join("locked.txt");
-        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
         fs::write(folder.join("cache.txt"), "nested").unwrap();
         fs::write(root.join("cache.txt"), "top-level").unwrap();
         let lock = fs::OpenOptions::new()
@@ -520,7 +543,7 @@ mod tests {
             .open(&locked_path)
             .unwrap();
 
-        let result = purge_unlocked_contents(&root);
+        let result = purge_unlocked_contents(&root, || Ok(()));
         let kept_lock = locked_path.is_file();
         let kept_folder = folder.exists();
         drop(lock);
@@ -528,5 +551,95 @@ mod tests {
         assert_eq!(result.unwrap(), 3);
         assert!(kept_lock);
         assert!(!kept_folder);
+    }
+
+    #[test]
+    fn cancelled_stop_restores_attempted_services_in_reverse_order_without_purging() {
+        let root = temp_root("stop");
+        let file = root.join("cache.txt");
+        fs::write(&file, "pending").unwrap();
+        let progress = MaintenanceProgress::default();
+        let mut calls = Vec::new();
+        let result = purge_with_stopped_services(
+            &root,
+            &["first", "second", "untouched"],
+            Some(&progress),
+            |verb, name, token| {
+                calls.push(format!("{verb} {name}"));
+                assert_eq!(token.is_some(), verb == "stop");
+                match (verb, name) {
+                    ("stop", "second") => {
+                        progress.cancel();
+                        progress.check()
+                    }
+                    ("start", "second") => Err(anyhow!("simulated restart failure")),
+                    _ => Ok(()),
+                }
+            },
+        );
+        let kept = file.is_file();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.unwrap_err().is::<MaintenanceCancelled>());
+        assert!(kept);
+        assert_eq!(
+            calls,
+            ["stop first", "stop second", "start second", "start first"]
+        );
+    }
+
+    #[test]
+    fn cancellation_as_stop_finishes_prevents_purge_and_still_restarts_service() {
+        let root = temp_root("before-purge");
+        let file = root.join("job.spl");
+        fs::write(&file, "pending").unwrap();
+        let progress = MaintenanceProgress::default();
+        let mut restarted = false;
+        let result =
+            purge_with_stopped_services(&root, &["mock"], Some(&progress), |verb, _, token| {
+                if verb == "stop" {
+                    progress.cancel();
+                } else {
+                    restarted = verb == "start" && token.is_none();
+                }
+                Ok(())
+            });
+        let kept = file.is_file();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.unwrap_err().is::<MaintenanceCancelled>());
+        assert!(restarted && kept);
+    }
+
+    #[test]
+    fn cancellation_inside_nested_purge_keeps_remaining_files() {
+        let root = temp_root("nested");
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("one"), "1").unwrap();
+        fs::write(nested.join("two"), "2").unwrap();
+        let progress = MaintenanceProgress::default();
+        let result = purge_unlocked_contents(&root, || {
+            if fs::read_dir(&nested)?.count() == 1 {
+                progress.cancel();
+            }
+            progress.check()
+        });
+        let remaining = fs::read_dir(&nested).unwrap().count();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.unwrap_err().is::<MaintenanceCancelled>());
+        assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn cancelled_icon_cache_cleanup_leaves_the_file_intact() {
+        let root = temp_root("icons");
+        let file = root.join("IconCache.db");
+        fs::write(&file, "cache").unwrap();
+        let progress = MaintenanceProgress::default();
+        progress.cancel();
+        let result = remove_unlocked_regular_file(&file, Some(&progress));
+        let kept = file.is_file();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(result.unwrap_err().is::<MaintenanceCancelled>());
+        assert!(kept);
     }
 }

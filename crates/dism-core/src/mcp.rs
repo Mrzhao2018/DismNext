@@ -208,6 +208,7 @@ fn dispatch_tool_call(
                 Ok(json!({
                     "applicable_rule_count": scan.items.len(),
                     "total_cleanable_bytes": scan.summary.cleanable_bytes,
+                    "recommended_bytes": crate::report::recommended_cleanup_bytes(&scan),
                     "total_skipped_locked_bytes": scan.summary.skipped_locked_bytes,
                     "total_skipped_protected_bytes": scan.summary.skipped_protected_bytes,
                     "rules": scan.items

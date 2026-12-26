@@ -211,8 +211,18 @@ enum SnapshotCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Restore registry values from a saved snapshot ID
-    Restore { snapshot_id: String },
+    /// Show the original, applied and current state without writing to the registry
+    Preview { snapshot_id: String },
+    /// Restore a conflict-free snapshot. Older snapshots require explicit confirmation
+    Restore {
+        snapshot_id: String,
+        /// Fingerprint from snapshot preview, checked again before any writes
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Allow records with no known post-write state after reviewing them
+        #[arg(long, requires = "fingerprint")]
+        allow_unverified: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -270,7 +280,7 @@ fn main() -> Result<()> {
                 let scan = scan_all_with_summary(&catalog.cleanup_rules, &sys);
                 println!(
                     "{:<10} {:<4} {:>12} {:>8} {:>8}  Name",
-                    "ID", "Lv", "Cleanable", "Locked", "Prot"
+                    "ID", "Lv", "Candidates", "Locked", "Prot"
                 );
                 println!("{}", "-".repeat(86));
                 for r in &scan.items {
@@ -288,9 +298,10 @@ fn main() -> Result<()> {
                 }
                 println!("{}", "-".repeat(86));
                 println!(
-                    "Applicable rules: {} | Total cleanable: {} | Skipped locked: {} | Skipped protected: {}",
+                    "Applicable rules: {} | All drives, candidates: {} | Recommended (L3): {} | Skipped locked: {} | Skipped protected: {}",
                     scan.items.len(),
                     fmt_bytes(scan.summary.cleanable_bytes),
+                    fmt_bytes(dism_core::report::recommended_cleanup_bytes(&scan)),
                     fmt_bytes(scan.summary.skipped_locked_bytes),
                     fmt_bytes(scan.summary.skipped_protected_bytes)
                 );
@@ -311,7 +322,7 @@ fn main() -> Result<()> {
                     println!("System Task: {}", hint.zh);
                 }
                 println!(
-                    "Cleanable: {} ({} files) | Locked: {} ({}) | Protected: {} ({})",
+                    "Candidates: {} ({} files) | Locked: {} ({}) | Protected: {} ({})",
                     fmt_bytes(res.cleanable_bytes),
                     res.cleanable_count,
                     fmt_bytes(res.skipped_locked_bytes),
@@ -474,9 +485,22 @@ fn main() -> Result<()> {
                     }
                 }
             }
-            SnapshotCommands::Restore { snapshot_id } => {
+            SnapshotCommands::Preview { snapshot_id } => {
+                let preview = snap_mgr.preview_restore(&snapshot_id)?;
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+            }
+            SnapshotCommands::Restore {
+                snapshot_id,
+                fingerprint,
+                allow_unverified,
+            } => {
                 let _lease = CleanupLease::try_acquire()?;
-                let restored = snap_mgr.restore(&snapshot_id)?;
+                let restored = match fingerprint {
+                    Some(token) => {
+                        snap_mgr.restore_reviewed(&snapshot_id, &token, allow_unverified)?
+                    }
+                    None => snap_mgr.restore(&snapshot_id)?,
+                };
                 println!(
                     "Restored snapshot {} ({})",
                     restored.id, restored.item_name.zh

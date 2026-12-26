@@ -17,8 +17,16 @@ struct OptApplyReq {
 }
 
 #[derive(Deserialize)]
+struct PreviewReq {
+    snapshot_id: String,
+}
+
+#[derive(Deserialize)]
 struct RestoreReq {
     snapshot_id: String,
+    fingerprint: String,
+    #[serde(default)]
+    allow_unverified: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,10 +87,20 @@ pub(super) fn handle(req: &mut Request, path: &str, state: &AppState) -> Result<
             let list = state.snap_mgr.list()?;
             Ok(serde_json::json!({ "snapshots": list }))
         }
+        (&Method::Post, "/api/snapshots/preview") => {
+            let payload: PreviewReq = read_json_body(req)?;
+            Ok(serde_json::to_value(
+                state.snap_mgr.preview_restore(&payload.snapshot_id)?,
+            )?)
+        }
         (&Method::Post, "/api/snapshots/restore") => {
             let payload: RestoreReq = read_json_body(req)?;
             let _operation = state.begin_cleanup_mutation()?;
-            let restored = state.snap_mgr.restore(&payload.snapshot_id)?;
+            let restored = state.snap_mgr.restore_reviewed(
+                &payload.snapshot_id,
+                &payload.fingerprint,
+                payload.allow_unverified,
+            )?;
             let cat = state.catalog.read().unwrap();
             let refreshed_groups = evaluate_all_groups(&cat.optimization_groups, &sys);
             Ok(serde_json::json!({

@@ -7,6 +7,7 @@ use crate::sysinfo::SystemInfo;
 use crate::systasks::get_system_task_status;
 use crate::uninstaller::list_win32_apps;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReportRuleSummary {
@@ -26,7 +27,10 @@ pub struct HealthReportPayload {
     pub disk_total_bytes: u64,
     pub disk_free_bytes: u64,
     pub disk_used_bytes: u64,
+    /// All candidate bytes across drives. Kept for existing report consumers.
     pub reclaimable_bytes: u64,
+    #[serde(default)]
+    pub recommended_bytes: u64,
     pub outdated_drivers_count: usize,
     pub outdated_drivers_bytes: u64,
     pub orphaned_installer_count: usize,
@@ -64,6 +68,27 @@ impl ReportLanguage {
             translated
         }
     }
+}
+
+/// Candidate size of the desktop's default L3 selection, counted once per target.
+pub fn recommended_cleanup_bytes(scans: &CleanupBatchScan) -> u64 {
+    let mut ids = HashSet::new();
+    let mut bytes = 0;
+    for rule in &scans.items {
+        if rule.level == 3 && !rule.is_system_task {
+            ids.insert(rule.id.as_str());
+            bytes += rule.cleanable_bytes;
+        }
+    }
+    for overlap in &scans.summary.overlaps {
+        let count = overlap
+            .rule_ids
+            .iter()
+            .filter(|id| ids.contains(id.as_str()))
+            .count();
+        bytes -= count.saturating_sub(1) as u64 * overlap.cleanable_bytes;
+    }
+    bytes
 }
 
 /// Computes a comprehensive Windows health audit and renders Markdown + HTML reports.
@@ -109,6 +134,7 @@ pub fn generate_localized_health_report(
     let win32_apps = list_win32_apps();
 
     let reclaimable_bytes = scans.summary.cleanable_bytes;
+    let recommended_bytes = recommended_cleanup_bytes(scans);
 
     let mut ranked: Vec<&CleanupScanResult> = scans
         .items
@@ -129,7 +155,7 @@ pub fn generate_localized_health_report(
 
     let (health_score, score_notes) = compute_health_score(
         &sys,
-        reclaimable_bytes,
+        recommended_bytes,
         outdated_drivers_count,
         task_status.orphaned_installer_count,
         enabled_startups,
@@ -175,7 +201,7 @@ pub fn generate_localized_health_report(
     writeln!(
         md,
         "## 1. {}\n",
-        label("磁盘与可释放空间概览", "Disk and reclaimable space")
+        label("系统盘与清理候选项", "System drive and cleanup candidates")
     )
     .unwrap();
     writeln!(
@@ -193,8 +219,21 @@ pub fn generate_localized_health_report(
     writeln!(
         md,
         "- **{}**: **{}**",
-        label("可安全回收垃圾", "Reclaimable space"),
+        label(
+            "全部候选（跨盘去重）",
+            "All candidates across drives, deduplicated"
+        ),
         fmt_bytes(reclaimable_bytes)
+    )
+    .unwrap();
+    writeln!(
+        md,
+        "- **{}**: **{}**",
+        label(
+            "其中推荐项（L3，排除系统任务）",
+            "Recommended subset (L3, excluding system tasks)"
+        ),
+        fmt_bytes(recommended_bytes)
     )
     .unwrap();
     let compact = if task_status.compact_os_enabled {
@@ -226,6 +265,11 @@ pub fn generate_localized_health_report(
         fmt_bytes(task_status.orphaned_installer_bytes)
     )
     .unwrap();
+    let scan_note = label(
+        "候选大小按各盘扫描结果合计，同一目标只计一次。实际可用空间变化取决于所选项、处理方式和其他磁盘活动。移入回收站的文件仍占用空间。",
+        "Candidate sizes count each target once across drives. Changes in free space depend on the selection, cleanup actions and other disk activity. Files in the Recycle Bin still take up space.",
+    );
+    writeln!(md, "{scan_note}\n").unwrap();
 
     writeln!(
         md,
@@ -272,7 +316,10 @@ pub fn generate_localized_health_report(
             "| {} | {} | {} |\n|---|---|---|",
             label("规则 ID", "Rule ID"),
             label("项目名称", "Name"),
-            label("可清理体积", "Reclaimable size")
+            label(
+                "候选大小（规则间可能重叠）",
+                "Candidate size (rules may overlap)"
+            )
         )
         .unwrap();
         for item in &top_cleanup_rules {
@@ -307,6 +354,8 @@ pub fn generate_localized_health_report(
         &os_summary,
         &sys,
         reclaimable_bytes,
+        recommended_bytes,
+        scan_note,
         outdated_drivers_count,
         outdated_drivers_bytes,
         task_status.orphaned_installer_count,
@@ -333,6 +382,7 @@ pub fn generate_localized_health_report(
         disk_free_bytes: sys.system_disk.free_bytes,
         disk_used_bytes: sys.system_disk.used_bytes,
         reclaimable_bytes,
+        recommended_bytes,
         outdated_drivers_count,
         outdated_drivers_bytes,
         orphaned_installer_count: task_status.orphaned_installer_count,
@@ -350,7 +400,7 @@ pub fn generate_localized_health_report(
 
 fn compute_health_score(
     sys: &SystemInfo,
-    reclaimable_bytes: u64,
+    recommended_bytes: u64,
     outdated_drivers_count: usize,
     orphaned_installer_count: usize,
     enabled_startups: usize,
@@ -380,22 +430,19 @@ fn compute_health_score(
         }
     }
 
-    let reclaimable = fmt_bytes(reclaimable_bytes);
-    if reclaimable_bytes >= 10 * 1024 * 1024 * 1024 {
-        score -= 15;
+    if recommended_bytes >= 2 * 1024 * 1024 * 1024 {
+        score -= if recommended_bytes >= 10 * 1024 * 1024 * 1024 {
+            15
+        } else {
+            8
+        };
+        let recommended = fmt_bytes(recommended_bytes);
         notes.push(if english {
             format!(
-                "Cleanup found {reclaimable} of reclaimable files. Review them in Space Reclaim."
+                "Review {recommended} of recommended L3 candidates across drives in Space Recycle."
             )
         } else {
-            format!("检测到 {reclaimable} 可清理文件，可在「空间回收」中核对。")
-        });
-    } else if reclaimable_bytes >= 2 * 1024 * 1024 * 1024 {
-        score -= 8;
-        notes.push(if english {
-            format!("{reclaimable} of cache files can be cleaned up as needed.")
-        } else {
-            format!("当前共有 {reclaimable} 可释放缓存，可按需清理。")
+            format!("各盘推荐项（L3）共 {recommended}，可在「空间回收」中核对。")
         });
     }
 
@@ -456,6 +503,8 @@ fn render_html_report(
     os_summary: &str,
     sys: &SystemInfo,
     reclaimable_bytes: u64,
+    recommended_bytes: u64,
+    scan_note: &str,
     outdated_drivers_count: usize,
     outdated_drivers_bytes: u64,
     orphaned_installer_count: usize,
@@ -535,11 +584,13 @@ fn render_html_report(
     <div class="grid">
       <div class="metric"><div class="label">{disk_label} ({root}) {free_total}</div><div class="val">{free} / {total}</div></div>
       <div class="metric"><div class="label">{scan_label}</div><div class="val">{reclaimable}</div></div>
+      <div class="metric"><div class="label">{recommended_label}</div><div class="val">{recommended}</div></div>
       <div class="metric"><div class="label">{drivers_label}</div><div class="val">{outdated_drv} ({outdated_drv_bytes})</div></div>
       <div class="metric"><div class="label">{installer_label}</div><div class="val">{orphan_msi} ({orphan_msi_bytes})</div></div>
       <div class="metric"><div class="label">{startup_label}</div><div class="val">{st_on}/{st_tot} · {sv_on}/{sv_tot} · {tk_on}/{tk_tot}</div></div>
       <div class="metric"><div class="label">{apps_label}</div><div class="val">{apps} · {compact}</div></div>
     </div>
+    <p>{scan_note}</p>
   </div>
 
   <div class="card">
@@ -563,7 +614,14 @@ fn render_html_report(
         metrics = label("核心指标概览", "Key metrics"),
         disk_label = label("系统盘", "System drive"),
         free_total = label("可用 / 总计", "free / total"),
-        scan_label = label("扫描可安全回收垃圾", "Reclaimable space"),
+        scan_label = label(
+            "全部候选（跨盘去重）",
+            "All candidates across drives, deduplicated"
+        ),
+        recommended_label = label(
+            "其中推荐项（L3，排除系统任务）",
+            "Recommended subset (L3, excluding system tasks)"
+        ),
         drivers_label = label("过期重复驱动包", "Superseded driver packages"),
         installer_label = label("孤立 Installer 缓存", "Orphaned Installer cache"),
         startup_label = label(
@@ -574,7 +632,10 @@ fn render_html_report(
         top_label = label("主要清理项目", "Top cleanup items"),
         rule_label = label("规则 ID", "Rule ID"),
         name_label = label("项目名称", "Name"),
-        size_label = label("可清理体积", "Reclaimable size"),
+        size_label = label(
+            "候选大小（规则间可能重叠）",
+            "Candidate size (rules may overlap)"
+        ),
         findings = label("诊断结论与建议", "Findings and recommendations"),
         score_color = if health_score >= 85 {
             "#1a7f37"
@@ -590,6 +651,7 @@ fn render_html_report(
         free = fmt_bytes(sys.system_disk.free_bytes),
         total = fmt_bytes(sys.system_disk.total_bytes),
         reclaimable = fmt_bytes(reclaimable_bytes),
+        recommended = fmt_bytes(recommended_bytes),
         outdated_drv = outdated_drivers_count,
         outdated_drv_bytes = fmt_bytes(outdated_drivers_bytes),
         orphan_msi = orphaned_installer_count,
@@ -624,6 +686,56 @@ fn escape_html(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::LocalizedText;
+    use crate::cleaner::CleanupOverlap;
+
+    #[test]
+    fn recommended_bytes_deduplicate_only_l3_non_system_rules() {
+        let text = LocalizedText {
+            zh: String::new(),
+            en: String::new(),
+        };
+        let rule = |id: &str, level, is_system_task| CleanupScanResult {
+            id: id.into(),
+            name: text.clone(),
+            group: text.clone(),
+            description: text.clone(),
+            warning: None,
+            level,
+            source: String::new(),
+            applicable: true,
+            is_system_task,
+            system_task_proc: None,
+            system_task_hint: None,
+            cleanable_bytes: 100,
+            cleanable_count: 1,
+            skipped_locked_bytes: 0,
+            skipped_locked_count: 0,
+            skipped_protected_bytes: 0,
+            skipped_protected_count: 0,
+            preview_files: Vec::new(),
+        };
+        let mut scan = CleanupBatchScan {
+            items: vec![
+                rule("a", 3, false),
+                rule("b", 3, false),
+                rule("c", 1, false),
+                rule("d", 3, true),
+            ],
+            ..Default::default()
+        };
+        scan.summary.overlaps = vec![
+            CleanupOverlap {
+                rule_ids: vec!["a".into(), "b".into(), "c".into()],
+                cleanable_bytes: 45,
+            },
+            CleanupOverlap {
+                rule_ids: vec!["c".into(), "d".into()],
+                cleanable_bytes: 15,
+            },
+        ];
+        assert_eq!(recommended_cleanup_bytes(&scan), 155);
+    }
 
     #[test]
     fn test_generate_health_report_markdown_and_html() {
@@ -634,6 +746,12 @@ mod tests {
         assert!(report.health_score <= 100);
         assert!(report.disk_total_bytes > 0);
         assert_eq!(report.reclaimable_bytes, 42);
+        assert_eq!(report.recommended_bytes, 0);
+        for output in [&report.markdown, &report.html] {
+            assert!(output.contains("全部候选（跨盘去重）"));
+            assert!(output.contains("其中推荐项（L3，排除系统任务）"));
+            assert!(output.contains("移入回收站的文件仍占用空间"));
+        }
         assert!(report
             .markdown
             .contains("DismNext 系统健康诊断与空间体检报告"));
@@ -645,6 +763,12 @@ mod tests {
         assert!(english.html.contains("<html lang=\"en\">"));
         assert_eq!(english.health_score, report.health_score);
         assert_eq!(english.reclaimable_bytes, report.reclaimable_bytes);
+        assert_eq!(english.recommended_bytes, report.recommended_bytes);
+        for output in [&english.markdown, &english.html] {
+            assert!(output.contains("All candidates across drives"));
+            assert!(output.contains("Recommended subset (L3, excluding system tasks)"));
+            assert!(output.contains("Files in the Recycle Bin still take up space"));
+        }
         assert!(english.score_notes.iter().all(|note| note.is_ascii()));
     }
 

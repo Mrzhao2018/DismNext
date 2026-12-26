@@ -14,6 +14,9 @@ use winreg::enums::{
 };
 use winreg::{RegKey, RegValue};
 
+mod review;
+pub use review::{RegistryState, RestorePreview, RestoreReviewError, RestoreStatus};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedRegValue {
     pub vtype: String,
@@ -34,15 +37,21 @@ pub enum SnapshotRecord {
         value_name: String,
         sam: u32,
         previous: Option<SavedRegValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        applied: Option<RegistryState>,
     },
     KeyTreeState {
         key: String,
         sam: u32,
         previous: Option<SavedRegTree>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        applied: Option<RegistryState>,
     },
     MissingKey {
         key: String,
         sam: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        applied: Option<RegistryState>,
     },
     ShellRefresh(ShellRefresh),
 }
@@ -323,7 +332,7 @@ impl SnapshotManager {
         Err(anyhow!("Snapshot {} not found", id))
     }
 
-    pub fn restore(&self, id: &str) -> Result<RegistrySnapshot> {
+    fn restore_checked(&self, id: &str, review: Option<(&str, bool)>) -> Result<RegistrySnapshot> {
         let _mutation = self.lock_mutation()?;
         let mut snap = self.load(id)?;
         if snapshot_requires_admin(&snap) && !crate::sysinfo::SystemInfo::collect().is_admin {
@@ -331,13 +340,21 @@ impl SnapshotManager {
                 "该快照包含系统级注册表项 (HKLM/HKU)，回滚需要管理员权限。请先点击顶部“一键提权为管理员”后再执行回滚。 / Restoring system-level registry snapshots requires Administrator privileges."
             ));
         }
+        let preview = RestorePreview::read(&snap)?;
+        preview.validate(review)?;
         std::fs::create_dir_all(&self.dir).with_context(|| {
             format!("Failed to create snapshot directory {}", self.dir.display())
         })?;
-        self.restore_records(&snap)?;
-        for record in &snap.records {
-            if let SnapshotRecord::ShellRefresh(notification) = record {
-                crate::optimizer::restore_shell_refresh(notification)?;
+        if preview.has_changes() {
+            preview.apply(&snap)?;
+            anyhow::ensure!(
+                !self.has_changes(&snap)?,
+                "回滚未完成，请重新预览。 / Restore incomplete. Review the snapshot again."
+            );
+            for record in &snap.records {
+                if let SnapshotRecord::ShellRefresh(notification) = record {
+                    crate::optimizer::restore_shell_refresh(notification)?;
+                }
             }
         }
         snap.restored = true;
@@ -415,6 +432,7 @@ fn capture_value_record(key: &str, value_name: &str, sam: u32) -> Result<Snapsho
         value_name: value_name.to_string(),
         sam,
         previous: prev,
+        applied: None,
     })
 }
 
@@ -432,6 +450,7 @@ fn capture_missing_keys(records: &mut Vec<SnapshotRecord>, key: &str, sam: u32) 
         missing.push(SnapshotRecord::MissingKey {
             key: candidate.to_string(),
             sam,
+            applied: None,
         });
         candidate = parent;
     }
@@ -446,11 +465,12 @@ fn record_changed(record: &SnapshotRecord) -> Result<bool> {
             value_name,
             sam,
             previous,
+            ..
         } => read_saved_value(key, value_name, *sam)? != *previous,
-        SnapshotRecord::KeyTreeState { key, sam, previous } => {
-            read_saved_tree(key, *sam)? != *previous
-        }
-        SnapshotRecord::MissingKey { key, sam } => {
+        SnapshotRecord::KeyTreeState {
+            key, sam, previous, ..
+        } => read_saved_tree(key, *sam)? != *previous,
+        SnapshotRecord::MissingKey { key, sam, .. } => {
             let (hive, sub) =
                 parse_reg_path(key).ok_or_else(|| anyhow!("Invalid registry key: {key}"))?;
             missing_is_none(RegKey::predef(hive).open_subkey_with_flags(sub, KEY_READ | *sam))?
@@ -467,6 +487,7 @@ fn capture_tree_record(key: &str, sam: u32) -> Result<SnapshotRecord> {
         key: key.to_string(),
         sam,
         previous: prev,
+        applied: None,
     })
 }
 
@@ -539,6 +560,7 @@ fn restore_record(rec: &SnapshotRecord) -> Result<()> {
             value_name,
             sam,
             previous,
+            ..
         } => {
             let (hive, sub) =
                 parse_reg_path(key).ok_or_else(|| anyhow!("Invalid registry key: {key}"))?;
@@ -563,7 +585,9 @@ fn restore_record(rec: &SnapshotRecord) -> Result<()> {
                 }
             }
         }
-        SnapshotRecord::KeyTreeState { key, sam, previous } => {
+        SnapshotRecord::KeyTreeState {
+            key, sam, previous, ..
+        } => {
             let (hive, sub) = parse_reg_path(key)
                 .filter(|(_, sub)| !sub.is_empty())
                 .ok_or_else(|| anyhow!("Invalid registry tree key: {key}"))?;
@@ -587,7 +611,7 @@ fn restore_record(rec: &SnapshotRecord) -> Result<()> {
                 write_tree_recursive(&k, tree, *sam)?;
             }
         }
-        SnapshotRecord::MissingKey { key, sam } => {
+        SnapshotRecord::MissingKey { key, sam, .. } => {
             let (hive, sub) = parse_reg_path(key)
                 .filter(|(_, sub)| !sub.is_empty())
                 .ok_or_else(|| anyhow!("Invalid registry key: {key}"))?;
@@ -679,6 +703,125 @@ pub fn snapshot_requires_admin(snap: &RegistrySnapshot) -> bool {
 mod tests {
     use super::*;
 
+    fn with_test_snapshot(test: impl FnOnce(&RegKey, &str, &SnapshotManager, RegistrySnapshot)) {
+        let suffix = unique_suffix();
+        let sub = format!(r"Software\DismNext_Review_{suffix}");
+        let path = format!(r"HKCU\{sub}");
+        let root = RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+        let (key, _) = root.create_subkey(&sub).unwrap();
+        let dir = std::env::temp_dir().join(format!("dismnext_review_{suffix}"));
+        std::fs::create_dir(&dir).unwrap();
+        let manager = SnapshotManager::new(dir.clone());
+        let snapshot: RegistrySnapshot = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/v2.0.0/release-smoke-snapshot.json"
+        ))
+        .unwrap();
+        test(&key, &path, &manager, snapshot);
+        drop(key);
+        root.delete_subkey_all(sub).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conflict_blocks_entire_batch_even_if_legacy_confirmation_is_set() {
+        with_test_snapshot(|key, path, manager, mut snap| {
+            key.set_value("A", &1u32).unwrap();
+            snap.records = vec![
+                capture_value_record(path, "A", 0).unwrap(),
+                capture_value_record(path, "B", 0).unwrap(),
+            ];
+            key.set_value("A", &2u32).unwrap();
+            key.set_value("B", &3u32).unwrap();
+            manager.record_applied(&mut snap).unwrap();
+            let before = manager.preview_restore(&snap.id).unwrap();
+            assert!(before
+                .entries
+                .iter()
+                .all(|e| e.status == RestoreStatus::Ready));
+            key.set_value("A", &4u32).unwrap();
+            let after = manager.preview_restore(&snap.id).unwrap();
+            assert_eq!(after.entries[0].status, RestoreStatus::Conflict);
+            assert!(manager.restore(&snap.id).is_err());
+            assert!(manager
+                .restore_reviewed(&snap.id, &after.fingerprint, true)
+                .is_err());
+            assert_eq!(key.get_value::<u32, _>("A").unwrap(), 4);
+            assert_eq!(key.get_value::<u32, _>("B").unwrap(), 3);
+            assert!(!manager.load(&snap.id).unwrap().restored);
+
+            // The user restored A independently. An old preview must still fail.
+            key.set_value("A", &1u32).unwrap();
+            assert!(manager
+                .restore_reviewed(&snap.id, &before.fingerprint, false)
+                .is_err());
+            assert_eq!(key.get_value::<u32, _>("B").unwrap(), 3);
+            let current = manager.preview_restore(&snap.id).unwrap();
+            assert_eq!(current.entries[0].status, RestoreStatus::Unchanged);
+            manager
+                .restore_reviewed(&snap.id, &current.fingerprint, false)
+                .unwrap();
+            assert!(key.get_raw_value("B").is_err());
+            assert!(!manager.preview_restore(&snap.id).unwrap().has_changes());
+        });
+    }
+
+    #[test]
+    fn legacy_snapshot_requires_consent_bound_to_full_current_value() {
+        with_test_snapshot(|key, path, manager, mut snap| {
+            let SnapshotRecord::ValueState { key: target, .. } = &mut snap.records[0] else {
+                panic!()
+            };
+            *target = path.to_owned();
+            write_snapshot(&manager.snapshot_path(&snap.id), &snap).unwrap();
+            let long = "a".repeat(256);
+            key.set_value("TestOnly", &long).unwrap();
+            let preview = manager.preview_restore(&snap.id).unwrap();
+            assert_eq!(preview.entries[0].status, RestoreStatus::Unverified);
+            assert!(manager.restore(&snap.id).is_err());
+            assert!(manager
+                .restore_reviewed(&snap.id, &preview.fingerprint, false)
+                .is_err());
+            key.set_value("TestOnly", &format!("{long}b")).unwrap();
+            assert!(manager
+                .restore_reviewed(&snap.id, &preview.fingerprint, true)
+                .is_err());
+            let latest = manager.preview_restore(&snap.id).unwrap();
+            manager
+                .restore_reviewed(&snap.id, &latest.fingerprint, true)
+                .unwrap();
+            assert_eq!(key.get_value::<u32, _>("TestOnly").unwrap(), 1);
+        });
+    }
+
+    #[test]
+    fn tree_review_protects_nested_changes_and_tracks_known_deletions() {
+        with_test_snapshot(|key, path, manager, mut snap| {
+            let (nested, _) = key.create_subkey("nested").unwrap();
+            nested.set_value("x", &1u32).unwrap();
+            snap.records = vec![capture_tree_record(path, 0).unwrap()];
+            nested.set_value("x", &2u32).unwrap();
+            manager.record_applied(&mut snap).unwrap();
+            nested.set_value("x", &3u32).unwrap();
+            assert!(manager.restore(&snap.id).is_err());
+            assert_eq!(nested.get_value::<u32, _>("x").unwrap(), 3);
+            drop(nested);
+            snap.records = vec![capture_tree_record(&format!(r"{path}\nested"), 0).unwrap()];
+            key.delete_subkey_all("nested").unwrap();
+            manager.record_applied(&mut snap).unwrap();
+            let preview = manager.preview_restore(&snap.id).unwrap();
+            assert_eq!(preview.entries[0].applied, Some(RegistryState::Missing));
+            assert_eq!(preview.entries[0].status, RestoreStatus::Ready);
+            manager.restore(&snap.id).unwrap();
+            assert_eq!(
+                key.open_subkey("nested")
+                    .unwrap()
+                    .get_value::<u32, _>("x")
+                    .unwrap(),
+                3
+            );
+        });
+    }
+
     #[test]
     fn snapshot_capture_distinguishes_missing_from_unreadable_registry_state() {
         let path = format!(r"HKCU\Software\DismNext_Missing_{}", unique_suffix());
@@ -739,6 +882,7 @@ mod tests {
                 value_name: "Value".into(),
                 sam: 0,
                 previous: None,
+                applied: None,
             }],
         };
         write_snapshot(&manager.snapshot_path(&snap.id), &snap).unwrap();
@@ -802,6 +946,7 @@ mod tests {
                 value_name: "Val".into(),
                 sam: 0,
                 previous: None,
+                applied: None,
             }],
         };
 

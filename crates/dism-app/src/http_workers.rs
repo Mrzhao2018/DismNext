@@ -91,6 +91,7 @@ fn is_control_request(url: &str) -> bool {
             | WINDOW_PATH
             | "/api/scans/status"
             | "/api/scans/cancel"
+            | "/api/maintenance/active"
             | "/api/maintenance/status"
             | "/api/maintenance/cancel"
     )
@@ -104,6 +105,7 @@ mod tests {
     fn scan_status_and_cancellation_have_a_separate_queue() {
         assert!(is_control_request("/api/scans/status?id=42"));
         assert!(is_control_request("/api/scans/cancel"));
+        assert!(is_control_request("/api/maintenance/active"));
         assert!(is_control_request(WINDOW_PATH));
         assert!(!is_control_request("/api/scans/start"));
         assert!(!is_control_request("/api/report/export"));
