@@ -24,6 +24,18 @@ function mockSession(hash: string, remembered = '') {
 }
 
 describe('desktop API session', () => {
+  it('requests advice for one selected path with cancellation and no path in the URL', async () => {
+    const { fetch } = mockSession('', 'native-webview');
+    fetch.mockResolvedValueOnce(Response.json({ kind: 'unknown' }));
+    const { api } = await import('./api');
+    const signal = new AbortController().signal;
+    const path = 'C:\\Users\\Example\\document.txt';
+    expect(await api.getDiskAdvice(path, signal)).toEqual({ kind: 'unknown' });
+    expect(fetch).toHaveBeenCalledWith('/api/diskmap/advice', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ path }), signal,
+    }));
+  });
+
   it('lets the native confirmation finish without changing the timeout for status checks', async () => {
     const { fetch } = mockSession('', 'native-webview');
     fetch.mockImplementation(() => Promise.resolve(Response.json({})));

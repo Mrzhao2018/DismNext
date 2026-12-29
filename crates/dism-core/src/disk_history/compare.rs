@@ -330,6 +330,23 @@ fn rule_paths<'a>(rules: &'a [CleanupRule], sys: &SystemInfo, drive: &str) -> Ve
     paths
 }
 
+fn matched_id<'a>(paths: &[RulePath<'a>], path: &str) -> Option<&'a str> {
+    let parts: Vec<_> = path.split('\\').collect();
+    paths.iter().find(|p| p.covers(&parts)).map(|p| p.id)
+}
+
+pub(super) fn related_rule<'a>(
+    path: &str,
+    rules: &'a [CleanupRule],
+    sys: &SystemInfo,
+) -> Option<&'a CleanupRule> {
+    let path = key(path);
+    let drive = path.get(..2).filter(|s| s.ends_with(':'))?;
+    let paths = rule_paths(rules, sys, drive);
+    let id = matched_id(&paths, &path)?;
+    rules.iter().find(|r| r.id == id)
+}
+
 fn attach_rules(rows: &mut [DiskChange], root: &str, rules: &[CleanupRule], sys: &SystemInfo) {
     if rules.is_empty() || !rows.iter().any(|r| r.after_bytes.is_some_and(|v| v > 0)) {
         return;
@@ -348,11 +365,7 @@ fn attach_rules(rows: &mut [DiskChange], root: &str, rules: &[CleanupRule], sys:
         .filter(|r| r.after_bytes.is_some_and(|v| v > 0))
     {
         let path = format!(r"{base}\{}", key(&row.path));
-        let parts: Vec<_> = path.split('\\').collect();
-        row.rule_id = paths
-            .iter()
-            .find(|p| p.covers(&parts))
-            .map(|p| p.id.to_owned());
+        row.rule_id = matched_id(&paths, &path).map(str::to_owned);
     }
 }
 
@@ -543,6 +556,34 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn selected_path_advice_matches_specific_rules_and_honors_exclusions_and_protection() {
+        use crate::disk_history::{advise_path, DiskAdvice};
+        let mut sys = SystemInfo::collect();
+        sys.fixed_drives.push(r"Q:\".into());
+        let mut cache = rule("cache", r"Q:\Example\Cache");
+        if let Action::General { excluded, .. } = &mut cache.scans[0].actions[0] {
+            excluded.push("keep".into());
+        }
+        let windows = crate::win_util::windows_dir_or_default();
+        let rules = [cache, rule("system", &windows.to_string_lossy())];
+        assert!(matches!(
+            advise_path(r"\\?\Q:\Example\CACHE\a.bin", &rules, &sys),
+            DiskAdvice::Rule { id, .. } if id == "cache"
+        ));
+        for path in [r"Q:\Example\Cache\keep\b.bin", r"Q:\Example\Cache-old"] {
+            assert!(matches!(
+                advise_path(path, &rules, &sys),
+                DiskAdvice::Unknown
+            ));
+        }
+        let installer = windows.join(r"Installer\example.msi");
+        assert!(matches!(
+            advise_path(&installer.to_string_lossy(), &rules, &sys),
+            DiskAdvice::Installer
+        ));
     }
 
     #[test]

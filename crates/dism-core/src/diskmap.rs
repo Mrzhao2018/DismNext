@@ -19,6 +19,9 @@ mod capture;
 mod duplicates;
 mod orphans;
 mod protected;
+mod usage;
+use usage::Usage;
+pub use usage::{AllocatedView, NodeUsage, SkipKind, SkippedEntry};
 
 use capture::CapturePlan;
 pub use capture::{analyze_with_capture, DiskCapture};
@@ -28,6 +31,7 @@ pub use duplicates::{
 };
 pub(crate) use orphans::measure_dir_stats;
 pub use orphans::{find_orphaned_app_dirs, invalidate_orphans_cache, OrphanDirEntry};
+pub(crate) use protected::is_protected_location;
 pub use protected::is_protected_recycle_target;
 
 const MAX_CHILDREN_PER_NODE: usize = 60;
@@ -53,6 +57,8 @@ pub struct DiskTreeNode {
     pub dir_count: usize,
     pub ext: Option<String>,
     pub children: Vec<DiskTreeNode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<NodeUsage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +78,38 @@ pub struct LargeFileEntry {
     pub size_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allocated_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sparse: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compressed: bool,
+}
+
+impl LargeFileEntry {
+    fn new(
+        path: String,
+        name: String,
+        ext: String,
+        size_bytes: u64,
+        attributes: u32,
+        measurement: Option<(u64, u32)>,
+    ) -> Self {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_SPARSE_FILE,
+        };
+        let (allocated_bytes, link_count) = measurement.unzip();
+        Self {
+            path,
+            name,
+            ext,
+            size_bytes,
+            allocated_bytes,
+            link_count,
+            sparse: attributes & FILE_ATTRIBUTE_SPARSE_FILE != 0,
+            compressed: attributes & FILE_ATTRIBUTE_COMPRESSED != 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +127,8 @@ pub struct DiskAnalysisReport {
     pub total_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allocation: Option<DiskAllocation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocated_view: Option<AllocatedView>,
     pub total_files: usize,
     pub total_dirs: usize,
     pub tree: DiskTreeNode,
@@ -97,6 +137,7 @@ pub struct DiskAnalysisReport {
 }
 
 struct ScanAccumulator {
+    usage: Option<Box<Usage>>,
     node: RawNode,
     exts: HashMap<String, (u64, usize)>,
     top_files: LargestFiles,
@@ -112,14 +153,14 @@ struct LargestFiles {
 struct RankedFile {
     entry: LargeFileEntry,
     order: usize,
+    rank: u64,
 }
 
 impl Ord for RankedFile {
     fn cmp(&self, other: &Self) -> Ordering {
         other
-            .entry
-            .size_bytes
-            .cmp(&self.entry.size_bytes)
+            .rank
+            .cmp(&self.rank)
             .then_with(|| self.order.cmp(&other.order))
     }
 }
@@ -141,19 +182,22 @@ impl Eq for RankedFile {}
 impl LargestFiles {
     fn accepts(&self, size: u64) -> bool {
         self.heap.len() < MAX_LARGEST_FILES
-            || self
-                .heap
-                .peek()
-                .is_some_and(|entry| size > entry.entry.size_bytes)
+            || self.heap.peek().is_some_and(|entry| size > entry.rank)
     }
 
     fn insert(&mut self, entry: LargeFileEntry) {
-        if !self.accepts(entry.size_bytes) {
+        let size = entry.size_bytes;
+        self.insert_by(entry, size);
+    }
+
+    fn insert_by(&mut self, entry: LargeFileEntry, rank: u64) {
+        if !self.accepts(rank) {
             return;
         }
         let ranked = RankedFile {
             entry,
             order: self.sequence,
+            rank,
         };
         self.sequence += 1;
         self.push_ranked(ranked);
@@ -206,6 +250,23 @@ struct OmittedChildren {
 }
 
 impl OmittedChildren {
+    fn aggregate(&self, path: &str) -> DiskTreeNode {
+        DiskTreeNode {
+            name: format!("[+{} smaller items]", self.count),
+            path: path.into(),
+            is_dir: false,
+            is_aggregate: true,
+            is_cache_hint: false,
+            aggregate_count: self.count,
+            size_bytes: self.size_bytes,
+            file_count: self.file_count,
+            dir_count: self.dir_count,
+            ext: Some("(other)".into()),
+            children: Vec::new(),
+            usage: None,
+        }
+    }
+
     fn add(&mut self, node: &RawNode) {
         if node.size_bytes != 0 || node.is_dir {
             self.size_bytes += node.size_bytes;
@@ -286,7 +347,7 @@ fn check_scan(progress: Option<&ScanProgress>) -> Result<()> {
     progress.map_or(Ok(()), ScanProgress::check)
 }
 
-/// Optionally measures NTFS file data allocation without changing logical-size rankings.
+/// Optionally builds a second set of NTFS allocation rankings from the same walk.
 pub fn analyze_path_with_options(
     root: &Path,
     max_depth: usize,
@@ -304,17 +365,26 @@ fn analyze_inner(
     capture: Option<&CapturePlan>,
 ) -> Result<(DiskAnalysisReport, DiskCapture)> {
     check_scan(progress)?;
-    // The capture path checks symlink metadata directly, without following a root link.
-    if capture.is_none() && !root.exists() {
-        return Err(anyhow!("Path does not exist: {}", root.display()));
+    if capture.is_none() {
+        if crate::win_util::has_reparse_point_in_ancestors(root, false) {
+            return Err(anyhow!(
+                "Cannot verify scan root ancestors: {}",
+                root.display()
+            ));
+        }
+        // An existence check that follows the final link can visit a remote target.
+        if std::fs::symlink_metadata(root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(anyhow!("Path does not exist: {}", root.display()));
+        }
     }
     let started = Instant::now();
     let scan_started_at = scan_timestamp();
     let depth_limit = max_depth.clamp(1, 6);
 
-    let allocation = measure_allocation.then(|| AllocationScan::for_path(root));
-    let tracker = allocation.as_ref().and_then(|result| result.as_ref().ok());
-    let acc = scan_recursive(root, Some(depth_limit), progress, tracker, capture)?;
+    let allocation = measure_allocation.then(|| AllocationScan::require_ntfs(root));
+    let measured = matches!(allocation, Some(Ok(())));
+    let acc = scan_recursive(root, Some(depth_limit), progress, measured, capture)?;
     if let Some(progress) = progress {
         progress.set_phase(ScanPhase::Finishing, None);
     }
@@ -322,14 +392,38 @@ fn analyze_inner(
     let total_files = acc.node.file_count;
     let total_dirs = acc.node.dir_count;
 
+    let (allocation, allocated_view) = match acc.usage {
+        Some(usage) => {
+            let (summary, view) = usage.finish(&acc.node);
+            (Some(summary), Some(view))
+        }
+        None => (allocation.and_then(Result::err), None),
+    };
     let tree = into_disk_tree(acc.node);
+    let extensions = rank_extensions(acc.exts);
+    check_scan(progress)?;
+    let report = DiskAnalysisReport {
+        root_path: root.to_string_lossy().into_owned(),
+        scan_started_at,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        total_bytes,
+        allocation,
+        allocated_view,
+        total_files,
+        total_dirs,
+        tree,
+        extensions,
+        largest_files: acc.top_files.into_ranked_entries(),
+    };
+    Ok((report, acc.capture))
+}
 
-    let mut ext_vec: Vec<(String, u64, usize)> = acc
-        .exts
+fn rank_extensions(exts: HashMap<String, (u64, usize)>) -> Vec<ExtensionStat> {
+    let mut ext_vec: Vec<(String, u64, usize)> = exts
         .into_iter()
         .map(|(k, (sz, cnt))| (k, sz, cnt))
         .collect();
-    ext_vec.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    ext_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut extensions = Vec::new();
     let mut other_bytes = 0u64;
@@ -363,30 +457,14 @@ fn analyze_inner(
         });
     }
 
-    check_scan(progress)?;
-    let report = DiskAnalysisReport {
-        root_path: root.to_string_lossy().into_owned(),
-        scan_started_at,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        total_bytes,
-        allocation: allocation.map(|result| match result {
-            Ok(scan) => scan.summary(),
-            Err(status) => status,
-        }),
-        total_files,
-        total_dirs,
-        tree,
-        extensions,
-        largest_files: acc.top_files.into_ranked_entries(),
-    };
-    Ok((report, acc.capture))
+    extensions
 }
 
 fn scan_recursive(
     path: &Path,
     visible_depth: Option<usize>,
     progress: Option<&ScanProgress>,
-    allocation: Option<&AllocationScan>,
+    measured: bool,
     capture: Option<&CapturePlan>,
 ) -> Result<ScanAccumulator> {
     check_scan(progress)?;
@@ -405,15 +483,18 @@ fn scan_recursive(
     };
     let child_depth = visible_depth.and_then(|depth| depth.checked_sub(1));
 
+    let mut usage = measured.then(Box::<Usage>::default);
     let capture_root = capture.is_some_and(|plan| plan.root == path);
     let unreadable = |name, path_str, is_dir, error: std::io::Error| {
         if capture_root {
             return Err(anyhow!("Cannot read scan root {}: {error}", path.display()));
         }
-        if let Some(scan) = allocation {
-            scan.record_unreadable();
-        }
         let mut acc = empty_acc(name, path_str, is_dir);
+        if measured {
+            let mut local = Box::<Usage>::default();
+            local.skip(path, SkipKind::Unreadable);
+            acc.usage = Some(local);
+        }
         acc.capture.unreadable = usize::from(capture.is_some());
         Ok(acc)
     };
@@ -422,19 +503,20 @@ fn scan_recursive(
         Ok(meta) => meta,
         Err(error) => return unreadable(name, path_str, false, error),
     };
-    let reparse = (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    if capture.is_some() && (reparse || !meta.is_dir()) {
-        if capture_root {
-            return Err(anyhow!(
-                "Scan root must be a directory without reparse points: {}",
-                path.display()
-            ));
-        }
-        // A queued directory was replaced between enumeration and descent.
-        return Ok(empty_acc(name, path_str, false));
+    let skip = usage::skip_kind(meta.file_attributes());
+    if capture_root && (skip.is_some() || !meta.is_dir()) {
+        return Err(anyhow!(
+            "Scan root must be a directory without reparse points: {}",
+            path.display()
+        ));
     }
-    if reparse {
-        return Ok(empty_acc(name, path_str, meta.is_dir()));
+    if skip.is_some() || (capture.is_some() && !meta.is_dir()) {
+        let mut acc = empty_acc(name, path_str, meta.is_dir() && capture.is_none());
+        if let Some(local) = usage.as_mut() {
+            local.skip(path, skip.unwrap_or(SkipKind::Unreadable));
+        }
+        acc.usage = usage;
+        return Ok(acc);
     }
 
     if meta.is_file() {
@@ -447,15 +529,19 @@ fn scan_recursive(
         let label = extension_label(&ext);
         exts.insert(ext.into_owned(), (size, 1));
         let mut top_files = LargestFiles::default();
-        top_files.insert(LargeFileEntry {
-            path: path_str.clone(),
-            name: name.clone(),
-            ext: label.clone(),
-            size_bytes: size,
-            allocated_bytes: allocation
-                .and_then(|scan| scan.record_file(path, meta.file_attributes())),
-        });
+        let measurement = usage
+            .as_mut()
+            .and_then(|local| local.file(path, size, meta.file_attributes(), false));
+        top_files.insert(LargeFileEntry::new(
+            path_str.clone(),
+            name.clone(),
+            label.clone(),
+            size,
+            meta.file_attributes(),
+            measurement,
+        ));
         return Ok(ScanAccumulator {
+            usage,
             node: RawNode {
                 name,
                 path: path_str,
@@ -491,17 +577,24 @@ fn scan_recursive(
 
     for entry in rd {
         check_scan(progress)?;
-        let Ok((entry, c_meta)) = entry.and_then(|entry| {
-            let metadata = entry.metadata()?;
-            Ok((entry, metadata))
-        }) else {
-            if let Some(scan) = allocation {
-                scan.record_unreadable();
+        let Ok(entry) = entry else {
+            if let Some(local) = usage.as_mut() {
+                local.skip(path, SkipKind::Unreadable);
             }
             records.unreadable += usize::from(capture.is_some());
             continue;
         };
-        if (c_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        let Ok(c_meta) = entry.metadata() else {
+            if let Some(local) = usage.as_mut() {
+                local.skip(&entry.path(), SkipKind::Unreadable);
+            }
+            records.unreadable += usize::from(capture.is_some());
+            continue;
+        };
+        if let Some(kind) = usage::skip_kind(c_meta.file_attributes()) {
+            if let Some(local) = usage.as_mut() {
+                local.skip(&entry.path(), kind);
+            }
             continue;
         }
         if c_meta.is_file() {
@@ -525,7 +618,7 @@ fn scan_recursive(
                 omitted_children.count += 1;
             }
             let capture_file = capture.filter(|plan| size >= plan.min_size);
-            if !(largest || visible || allocation.is_some() || capture_file.is_some()) {
+            if !(largest || visible || measured || capture_file.is_some()) {
                 continue;
             }
             let child_path = entry.path();
@@ -536,8 +629,14 @@ fn scan_recursive(
                     c_meta.creation_time(),
                 ));
             }
-            let allocated_bytes =
-                allocation.and_then(|scan| scan.record_file(&child_path, c_meta.file_attributes()));
+            let measurement = usage.as_mut().and_then(|local| {
+                local.file(
+                    &child_path,
+                    size,
+                    c_meta.file_attributes(),
+                    child_depth.is_some(),
+                )
+            });
             if !(largest || visible) {
                 continue;
             }
@@ -562,13 +661,14 @@ fn scan_recursive(
                 }
             }
             if largest {
-                top_files.insert(LargeFileEntry {
-                    path: c_path_str,
-                    name: c_name,
+                top_files.insert(LargeFileEntry::new(
+                    c_path_str,
+                    c_name,
                     ext,
-                    size_bytes: size,
-                    allocated_bytes,
-                });
+                    size,
+                    c_meta.file_attributes(),
+                    measurement,
+                ));
             }
         } else if c_meta.is_dir() {
             let path = entry.path();
@@ -584,7 +684,7 @@ fn scan_recursive(
         let child_accs = batch
             .par_iter()
             .map(|path| {
-                scan_recursive(path, child_depth, progress, allocation, capture)
+                scan_recursive(path, child_depth, progress, measured, capture)
                     .map(|acc| (path, acc))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -600,6 +700,9 @@ fn scan_recursive(
                         .push((plan.relative(child_path)?, c.node.size_bytes));
                 }
                 records.merge(c.capture);
+            }
+            if let (Some(parent), Some(child)) = (usage.as_mut(), c.usage) {
+                parent.merge(*child, &c.node, child_depth.is_some());
             }
             if child_depth.is_some() {
                 children.push(c.node);
@@ -617,6 +720,7 @@ fn scan_recursive(
     trim_children(&mut children, &mut omitted_children);
 
     Ok(ScanAccumulator {
+        usage,
         node: RawNode {
             name,
             path: path_str,
@@ -645,6 +749,7 @@ fn trim_children(children: &mut Vec<RawNode>, omitted: &mut OmittedChildren) {
 
 fn empty_acc(name: String, path: String, is_dir: bool) -> ScanAccumulator {
     ScanAccumulator {
+        usage: None,
         node: RawNode {
             name,
             path,
@@ -799,23 +904,12 @@ fn into_disk_tree(raw: RawNode) -> DiskTreeNode {
         .collect();
     let omitted = raw.omitted_children;
     if omitted.size_bytes > 0 {
-        children.push(DiskTreeNode {
-            name: format!("[+{} smaller items]", omitted.count),
-            path: raw.path.clone(),
-            is_dir: false,
-            is_aggregate: true,
-            is_cache_hint: false,
-            aggregate_count: omitted.count,
-            size_bytes: omitted.size_bytes,
-            file_count: omitted.file_count,
-            dir_count: omitted.dir_count,
-            ext: Some("(other)".to_string()),
-            children: Vec::new(),
-        });
+        children.push(omitted.aggregate(&raw.path));
     }
 
     DiskTreeNode {
         name: raw.name,
+        usage: None,
         path: raw.path,
         is_dir: raw.is_dir,
         is_aggregate: false,
@@ -1114,6 +1208,9 @@ mod tests {
             ext: "(no ext)".into(),
             size_bytes,
             allocated_bytes: None,
+            link_count: None,
+            sparse: false,
+            compressed: false,
         };
         let mut parent = LargestFiles::default();
         let mut child = LargestFiles::default();

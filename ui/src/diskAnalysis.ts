@@ -1,4 +1,65 @@
-import type { DiskTreeNode } from './api';
+import type { DiskAnalysisReport, DiskTreeNode, Lang, LargeFileEntry } from './api';
+
+export function diskView(report: DiskAnalysisReport, allocated: boolean) {
+  // Each ranking is truncated on the server. Sorting the logical top N here
+  // would lose entries that occur only in the allocation ranking.
+  const measured = allocated && report.allocation?.status === 'measured' && report.allocated_view;
+  const { tree, extensions, largest_files } = measured || report;
+  return { tree, extensions, largest_files, allocated: Boolean(measured) };
+}
+
+export function isSharedRow(node: DiskTreeNode) {
+  return node.is_aggregate && node.ext === '(shared)';
+}
+
+// Aggregate rows use their parent directory's path on the wire. Keep their
+// selection keys separate so clicking a summary can never target its parent.
+export function diskNodeKey(node: DiskTreeNode) {
+  return node.is_aggregate ? (isSharedRow(node) ? '|shared|' : '|other|') + node.path : node.path;
+}
+
+export function findDiskNode(node: DiskTreeNode, key: string): DiskTreeNode | null {
+  if (diskNodeKey(node) === key) return node;
+  for (const child of node.children) {
+    const found = findDiskNode(child, key);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function diskNodeName(node: DiskTreeNode, lang: Lang) {
+  if (!node.is_aggregate) return node.name;
+  if (isSharedRow(node)) return lang === 'zh' ? '共享硬链接' : 'Shared hard links';
+  return lang === 'zh' ? `其余 ${node.aggregate_count} 个较小项` : `+${node.aggregate_count} smaller items`;
+}
+
+export function partialUsage(node: DiskTreeNode) {
+  const info = node.usage;
+  return !!info && (info.unmeasured_files > 0 || info.unreadable_entries > 0);
+}
+
+export function rankedFileSize(file: LargeFileEntry, allocated: boolean) {
+  return allocated ? file.allocated_bytes : file.size_bytes;
+}
+
+// A nested scan initially owns every shared file with links outside its
+// boundary. The main scan has already attributed these in an ancestor.
+export function nestedAllocatedChildren(root: DiskTreeNode): DiskTreeNode[] | null {
+  const usage = root.usage;
+  if (!usage) return null;
+  if (!usage.shared_bytes && !usage.shared_files) return root.children;
+  const shared = root.children.find(isSharedRow);
+  if (!shared || shared.size_bytes < usage.shared_bytes || shared.file_count < usage.shared_files) return null;
+  const size = shared.size_bytes - usage.shared_bytes;
+  const children = root.children.filter((node) => node !== shared);
+  if (size) {
+    const count = shared.file_count - usage.shared_files;
+    const index = children.findIndex((node) => node.is_aggregate || node.size_bytes < size);
+    children.splice(index < 0 ? children.length : index, 0,
+      { ...shared, size_bytes: size, file_count: count, aggregate_count: count });
+  }
+  return children;
+}
 
 export function squarifyRects(
   nodes: DiskTreeNode[],

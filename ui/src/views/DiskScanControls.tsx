@@ -35,7 +35,11 @@ const useStyles = makeStyles({
   row: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', minWidth: 0 },
   path: { flex: '1 1 200px', minWidth: 0, '& input': { minWidth: 0, fontFamily: tokens.fontFamilyMonospace } },
   analyze: { minWidth: '120px', paddingInline: '20px' },
-  compact: { padding: '12px 14px', flexShrink: 0 },
+  compact: {
+    padding: '12px 14px', flexShrink: 0,
+    '@media (max-height: 760px)': { padding: '8px 10px', gap: '5px' },
+  },
+  presetMenu: { minWidth: '54px', paddingInline: '8px' },
   presets: { display: 'flex', flexDirection: 'column', gap: '14px' },
   folders: {
     display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 164px), 1fr))',
@@ -140,13 +144,14 @@ export function DiskScanControls({
   const save = (
     <Button disabled={disabled} icon={<Save20Regular />} appearance={compact ? 'secondary' : 'subtle'}
       onClick={() => onAnalyze(path, true)}
-      title={zh ? '在本机保存目录和大文件路径及逻辑大小，便于对比变化' : 'Save folder and large file paths and sizes locally for comparison'}>
+      title={zh ? '在本机保存目录和大文件路径及逻辑大小，便于对比变化' : 'Save folder and large file paths and logical sizes locally for comparison'}>
       {zh ? '分析并记录' : 'Analyze & save'}
     </Button>
   );
   const ntfs = (
     <Checkbox checked={measure} disabled={busy} onChange={(_, data) => onMeasure(data.checked === true)}
-      label={zh ? '统计 NTFS 实际占用' : 'Measure NTFS allocation'}
+      label={compact ? (zh ? '下次测量 NTFS 占用' : 'Measure NTFS on next scan')
+        : (zh ? '同时测量 NTFS 实际占用' : 'Also measure NTFS allocation')}
       title={zh ? '额外读取每个文件的分配信息并对硬链接去重，扫描可能更慢。' : 'Measure file allocation and deduplicate hard links. This may take longer.'} />
   );
   const input = (
@@ -170,7 +175,7 @@ export function DiskScanControls({
         onClick={onBack} />
       {presets.length > 0 && <Menu>
         <MenuTrigger disableButtonEnhancement>
-          <Button icon={<FolderList20Regular />} disabled={busy} title={locations} aria-label={locations}>
+          <Button className={styles.presetMenu} icon={<FolderList20Regular />} disabled={busy} title={locations} aria-label={locations}>
             <ChevronDown16Regular />
           </Button>
         </MenuTrigger>
@@ -197,14 +202,15 @@ export function DiskScanControls({
           <div>
             <Text as="h2" block size={500} weight="semibold">{zh ? '选择扫描位置' : 'Choose a drive or folder'}</Text>
             <Text block className={styles.description}>
-              {zh ? '按目录和文件类型查看空间分布，找到占用最大的文件。' : 'Map storage by folder and file type to find your largest files.'}
+              {zh ? '默认按逻辑大小分析。勾选实际占用后，扫描会稍慢，但能对硬链接去重，并在两种大小间切换。'
+                : 'Scans use logical size by default. Measuring allocation takes longer, counts hard links once and lets you switch between both views.'}
             </Text>
           </div>
           <div className={styles.row}>{input}{analyze}</div>
           <div className={styles.line}>
             {ntfs}
             {save}
-            <span className={styles.muted}>{zh ? '普通分析不保存记录' : 'Regular scans are not saved'}</span>
+            <span className={styles.muted}>{zh ? '仅“分析并记录”保存逻辑大小' : 'Only Analyze & save records logical sizes'}</span>
           </div>
         </div>
         <FolderArtwork className={styles.art} />

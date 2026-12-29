@@ -115,7 +115,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     },
                     "measure_allocation": {
                         "type": "boolean",
-                        "description": "Also measure allocated file data on NTFS and count hard links once (default false)."
+                        "description": "On NTFS, add allocated_view with separate directory, extension and large-file rankings, hard links counted once and skipped-entry samples. Original rankings stay logical. Default false."
                     }
                 },
                 "additionalProperties": false

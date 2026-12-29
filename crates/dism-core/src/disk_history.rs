@@ -25,7 +25,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
+mod advice;
 mod compare;
+pub use advice::{advise_path, DiskAdvice};
 
 const RETAIN_PER_ROOT: usize = 10;
 const MAX_HEADER: u64 = 128 * 1024;

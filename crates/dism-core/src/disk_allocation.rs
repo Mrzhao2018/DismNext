@@ -1,14 +1,11 @@
 use crate::duplicate_recycle::FileIdentity;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::mem::{size_of, MaybeUninit};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
 use windows_sys::Win32::Storage::FileSystem::{
     FileCompressionInfo, FileStandardInfo, GetFileInformationByHandleEx,
     GetVolumeInformationByHandleW, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_SPARSE_FILE,
@@ -30,14 +27,7 @@ pub enum DiskAllocation {
     Unavailable,
 }
 
-#[derive(Default)]
-pub(crate) struct AllocationScan {
-    seen_linked_files: Mutex<HashSet<FileIdentity>>,
-    bytes: AtomicU64,
-    aliases: AtomicUsize,
-    unmeasured: AtomicUsize,
-    unreadable: AtomicUsize,
-}
+pub(crate) struct AllocationScan;
 
 pub(crate) struct FileAllocation {
     pub(crate) bytes: u64,
@@ -47,11 +37,6 @@ pub(crate) struct FileAllocation {
 }
 
 impl AllocationScan {
-    pub(crate) fn for_path(path: &Path) -> Result<Self, DiskAllocation> {
-        Self::require_ntfs(path)?;
-        Ok(Self::default())
-    }
-
     pub(crate) fn require_ntfs(path: &Path) -> Result<(), DiskAllocation> {
         let file = open_for_attributes(path, FILE_FLAG_BACKUP_SEMANTICS)
             .map_err(|_| DiskAllocation::Unavailable)?;
@@ -78,19 +63,6 @@ impl AllocationScan {
             return Err(DiskAllocation::UnsupportedFileSystem);
         }
         Ok(())
-    }
-
-    pub(crate) fn record_file(&self, path: &Path, attributes: u32) -> Option<u64> {
-        let Some((bytes, linked)) = Self::measure_file(path, attributes) else {
-            self.unmeasured.fetch_add(1, Relaxed);
-            return None;
-        };
-        if linked.is_some_and(|id| !self.seen_linked_files.lock().unwrap().insert(id)) {
-            self.aliases.fetch_add(1, Relaxed);
-        } else {
-            self.bytes.fetch_add(bytes, Relaxed);
-        }
-        Some(bytes)
     }
 
     // A single handle query can feed both per-component and global totals.
@@ -137,19 +109,6 @@ impl AllocationScan {
             link_count: standard.NumberOfLinks,
             linked,
         })
-    }
-
-    pub(crate) fn record_unreadable(&self) {
-        self.unreadable.fetch_add(1, Relaxed);
-    }
-
-    pub(crate) fn summary(&self) -> DiskAllocation {
-        DiskAllocation::Measured {
-            allocated_bytes: self.bytes.load(Relaxed),
-            hard_link_aliases: self.aliases.load(Relaxed),
-            unmeasured_files: self.unmeasured.load(Relaxed),
-            unreadable_entries: self.unreadable.load(Relaxed),
-        }
     }
 }
 

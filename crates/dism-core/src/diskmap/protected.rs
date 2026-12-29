@@ -4,6 +4,14 @@ use std::sync::OnceLock;
 
 /// Protects volume roots, shared top-level folders, and core Windows subtrees.
 pub fn is_protected_recycle_target(target: &Path) -> bool {
+    is_protected_location(target)
+        || target
+            .canonicalize()
+            .is_ok_and(|path| is_protected_location(&path))
+}
+
+/// Purely lexical checks for path hints. Mutations must also check the actual target.
+pub(crate) fn is_protected_location(target: &Path) -> bool {
     static PROTECTED: OnceLock<(Vec<PathBuf>, Vec<PathBuf>)> = OnceLock::new();
     let (roots, trees) = PROTECTED.get_or_init(|| {
         let windows = windows_dir_or_default();
@@ -59,16 +67,12 @@ pub fn is_protected_recycle_target(target: &Path) -> bool {
             trees.iter().map(|path| normalize_win_path(path)).collect(),
         )
     });
-    let protected = |path: &Path| {
-        let path = normalize_win_path(path);
-        (path.has_root() && path.parent().is_none())
-            || roots.contains(&path)
-            || trees.iter().any(|tree| path.starts_with(tree))
-    };
     let raw = target.as_os_str().to_string_lossy();
+    let path = normalize_win_path(target);
     (raw.len() == 2 && raw.ends_with(':'))
-        || protected(target)
-        || target.canonicalize().is_ok_and(|path| protected(&path))
+        || (path.has_root() && path.parent().is_none())
+        || roots.contains(&path)
+        || trees.iter().any(|tree| path.starts_with(tree))
 }
 
 #[cfg(test)]

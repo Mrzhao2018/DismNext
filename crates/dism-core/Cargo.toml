@@ -44,6 +44,9 @@ windows-sys = { version = "0.59", features = [
 ] }
 blake3 = "1.8"
 
+[dev-dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+
 [build-dependencies]
 flate2.workspace = true
 serde_json = "1.0"

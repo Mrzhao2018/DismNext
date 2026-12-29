@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { DiskTreeNode } from './api';
-import { removeNodeFromTree, sameOrBelow, squarifyRects } from './diskAnalysis';
+import type { DiskAnalysisReport, DiskNodeUsage, DiskTreeNode } from './api';
+import {
+  diskNodeKey, diskNodeName, diskView, findDiskNode, nestedAllocatedChildren, partialUsage, rankedFileSize,
+  removeNodeFromTree, sameOrBelow, squarifyRects,
+} from './diskAnalysis';
 
 function node(path: string, size: number, fields: Partial<DiskTreeNode> = {}): DiskTreeNode {
   return {
@@ -18,6 +21,72 @@ function node(path: string, size: number, fields: Partial<DiskTreeNode> = {}): D
     ...fields,
   };
 }
+
+describe('allocation rankings', () => {
+  const usage: DiskNodeUsage = {
+    logical_bytes: 8, shared_bytes: 0, shared_files: 0, sparse_files: 0, compressed_files: 0,
+    offline_entries: 0, reparse_entries: 0, unreadable_entries: 0, unmeasured_files: 0,
+  };
+  const sparse = { name: 'virtual', path: 'root/virtual', ext: 'vhd', size_bytes: 900, allocated_bytes: 0, sparse: true };
+  const linked = { name: 'linked', path: 'root/linked', ext: 'log', size_bytes: 8, allocated_bytes: 32, link_count: 2 };
+  const ext = { ext: 'vhd', description: { en: 'Virtual disk', zh: '虚拟磁盘' }, size_bytes: 900, file_count: 1, color: '#abc' };
+  const shared = node('root', 32, { is_aggregate: true, ext: '(shared)', file_count: 2, aggregate_count: 2 });
+  const logical = node('root', 908, { is_dir: true, children: [node(sparse.path, 900), node(linked.path, 8)] });
+  const allocated = node('root', 32, { is_dir: true, usage, children: [shared, node(sparse.path, 0, { usage })] });
+  const report: DiskAnalysisReport = {
+    root_path: 'root', scan_started_at: 'now', elapsed_ms: 5, total_bytes: 908, total_files: 2, total_dirs: 1,
+    tree: logical, largest_files: [sparse], extensions: [ext],
+    allocation: { status: 'measured', allocated_bytes: 32, hard_link_aliases: 1, unreadable_entries: 0, unmeasured_files: 0 },
+    allocated_view: {
+      tree: allocated, largest_files: [linked], extensions: [{ ...ext, ext: 'log', size_bytes: 32 }],
+      linked_bytes: 32, linked_files: 1, skipped_samples: [],
+    },
+  };
+
+  it('switches all three rankings together and preserves the logical report for history and recycling', () => {
+    const view = diskView(report, true);
+    expect(view.tree).toBe(allocated);
+    expect(view.extensions[0].size_bytes).toBe(32);
+    expect(view.largest_files[0]).toBe(linked);
+    expect(rankedFileSize(linked, true)).toBe(32);
+    expect(rankedFileSize(linked, false)).toBe(8);
+    expect(rankedFileSize(sparse, true)).toBe(0);
+    expect(diskView(report, false).tree).toBe(logical);
+    expect(report.largest_files).toEqual([sparse]);
+    expect(removeNodeFromTree(report.tree, sparse.path).removedBytes).toBe(900);
+  });
+
+  it('falls back to the logical ranking without a valid allocation view', () => {
+    expect(diskView({ ...report, allocation: undefined }, true).tree).toBe(logical);
+    expect(diskView({ ...report, allocated_view: undefined }, true).allocated).toBe(false);
+    expect(diskView({ ...report, allocation: { status: 'unsupported_file_system' } }, true).largest_files).toEqual([sparse]);
+  });
+
+  it('separates both virtual rows from their real parent with the same path', () => {
+    const omitted = node('root', 4, { is_aggregate: true, aggregate_count: 6 });
+    const root = { ...allocated, children: [shared, omitted] };
+    for (const row of [root, shared, omitted]) expect(findDiskNode(root, diskNodeKey(row))).toBe(row);
+    expect(diskNodeName(shared, 'zh')).toBe('共享硬链接');
+    expect(diskNodeName(omitted, 'en')).toContain('smaller items');
+  });
+
+  it('subtracts external links once when expanding a directory and reorders the shared row', () => {
+    const local = node('root/file', 20);
+    const root = { ...allocated, usage: { ...usage, shared_bytes: 24, shared_files: 1 }, children: [shared, local] };
+    expect(nestedAllocatedChildren(root)).toEqual([local, { ...shared, size_bytes: 8, file_count: 1, aggregate_count: 1 }]);
+    expect(root.children[0].size_bytes).toBe(32);
+    expect(nestedAllocatedChildren({ ...root, usage: { ...usage, shared_bytes: 32, shared_files: 2 } })).toEqual([local]);
+    expect(nestedAllocatedChildren({ ...root, children: [local] })).toBeNull();
+  });
+
+  it('distinguishes unknown measurements from sparse zero-byte allocation and intentional skips', () => {
+    expect(partialUsage(allocated)).toBe(false);
+    expect(partialUsage(node('sparse', 0, { usage: { ...usage, sparse_files: 1 } }))).toBe(false);
+    expect(partialUsage(node('skips', 0, { usage: { ...usage, reparse_entries: 2, offline_entries: 3 } }))).toBe(false);
+    expect(partialUsage(node('partial', 0, { usage: { ...usage, unmeasured_files: 1 } }))).toBe(true);
+    expect(partialUsage(node('partial', 20, { usage: { ...usage, unreadable_entries: 1 } }))).toBe(true);
+  });
+});
 
 describe('treemap geometry', () => {
   it('assigns proportional areas inside the original bounds', () => {

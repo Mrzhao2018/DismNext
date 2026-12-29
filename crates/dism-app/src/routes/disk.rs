@@ -3,7 +3,7 @@ use super::{read_json_body, unknown_endpoint};
 use crate::scan_jobs::ScanLane;
 use crate::state::AppState;
 use anyhow::Result;
-use dism_core::disk_history::DiskHistory;
+use dism_core::disk_history::{advise_path, DiskHistory};
 use dism_core::diskmap::{
     analyze_path_with_options, find_duplicate_files, find_orphaned_app_dirs, get_presets,
 };
@@ -41,7 +41,7 @@ struct DiskAnalyzeReq {
 }
 
 #[derive(Deserialize)]
-struct RevealReq {
+struct PathReq {
     path: String,
 }
 
@@ -101,6 +101,12 @@ pub(super) fn handle(req: &mut Request, path: &str, state: &AppState) -> Result<
             let presets = get_presets(&SystemInfo::collect());
             Ok(serde_json::json!({ "presets": presets }))
         }
+        (&Method::Post, "/api/diskmap/advice") => {
+            let payload: PathReq = read_json_body(req)?;
+            let rules = state.catalog.read().unwrap().cleanup_rules.clone();
+            let advice = advise_path(&payload.path, &rules, &SystemInfo::collect());
+            Ok(serde_json::to_value(advice)?)
+        }
         (&Method::Post, "/api/diskmap/analyze") => {
             let payload: DiskAnalyzeReq = read_json_body(req)?;
             let report = state.scan_jobs.run_inline(ScanLane::DiskAnalysis, || {
@@ -114,7 +120,7 @@ pub(super) fn handle(req: &mut Request, path: &str, state: &AppState) -> Result<
             Ok(serde_json::to_value(report)?)
         }
         (&Method::Post, "/api/diskmap/reveal") => {
-            let payload: RevealReq = read_json_body(req)?;
+            let payload: PathReq = read_json_body(req)?;
             let target = Path::new(payload.path.trim());
             dism_core::win_util::reveal_in_explorer(target)?;
             Ok(serde_json::json!({ "ok": true }))
@@ -161,7 +167,7 @@ pub(super) fn handle(req: &mut Request, path: &str, state: &AppState) -> Result<
             Ok(serde_json::json!({ "orphans": orphans }))
         }
         (&Method::Post, "/api/lockcheck/inspect") => {
-            let payload: RevealReq = read_json_body(req)?;
+            let payload: PathReq = read_json_body(req)?;
             let processes = find_locking_processes(Path::new(payload.path.trim()));
             Ok(serde_json::json!({ "processes": processes }))
         }

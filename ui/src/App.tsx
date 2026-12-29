@@ -268,6 +268,7 @@ const AppShell: React.FC<{
               <DiskAnalyzerView
                 visible={tab === 'diskmap'}
                 lang={lang}
+                onOpenManager={openDestination}
                 onOpenRule={(id) => {
                   const entry = cleanupEntries?.find(({ rule }) => rule.id === id)
                     ?? Object.values(scopedScans).flatMap((scan) => scan.items).find(({ rule }) => rule.id === id);

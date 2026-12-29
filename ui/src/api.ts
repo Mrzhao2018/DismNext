@@ -395,6 +395,18 @@ export function trackDesktopWindow() {
   });
 }
 
+export interface DiskNodeUsage {
+  logical_bytes: number;
+  shared_bytes: number;
+  shared_files: number;
+  sparse_files: number;
+  compressed_files: number;
+  offline_entries: number;
+  reparse_entries: number;
+  unmeasured_files: number;
+  unreadable_entries: number;
+}
+
 export interface DiskTreeNode {
   name: string;
   path: string;
@@ -407,6 +419,7 @@ export interface DiskTreeNode {
   dir_count: number;
   ext: string | null;
   children: DiskTreeNode[];
+  usage?: DiskNodeUsage;
 }
 
 export interface ExtensionStat {
@@ -423,7 +436,25 @@ export interface LargeFileEntry {
   ext: string;
   size_bytes: number;
   allocated_bytes?: number;
+  link_count?: number;
+  sparse?: boolean;
+  compressed?: boolean;
 }
+
+export interface AllocatedDiskView {
+  tree: DiskTreeNode;
+  extensions: ExtensionStat[];
+  largest_files: LargeFileEntry[];
+  linked_bytes: number;
+  linked_files: number;
+  skipped_samples: { path: string; kind: 'offline' | 'reparse' | 'unreadable' | 'unmeasured' }[];
+}
+
+export type DiskAdviceResult =
+  | { kind: 'unknown' | 'protected' | 'windows' | 'installer' | 'installed' }
+  | { kind: 'windows_apps' | 'package_data'; package_name: string | null }
+  | { kind: 'component'; label: string }
+  | { kind: 'rule'; id: string; name: LocalizedText };
 
 export interface DiskPreset {
   label: LocalizedText;
@@ -437,6 +468,7 @@ export interface DiskAnalysisReport {
   elapsed_ms: number;
   total_bytes: number;
   allocation?: DiskAllocation;
+  allocated_view?: AllocatedDiskView;
   total_files: number;
   total_dirs: number;
   tree: DiskTreeNode;
@@ -1006,6 +1038,10 @@ export const api = {
       }
     ),
   getDiskPresets: () => reqJson<{ presets: DiskPreset[] }>('/api/diskmap/presets'),
+  getDiskAdvice: (path: string, signal: AbortSignal) =>
+    reqJson<DiskAdviceResult>('/api/diskmap/advice', {
+      method: 'POST', body: JSON.stringify({ path }), signal,
+    }),
   listDiskHistory: () => reqJson<{ items: DiskHistoryItem[] }>('/api/diskmap/history', { cache: 'no-store' }),
   compareDiskHistory: (beforeId: string, afterId: string) =>
     reqJson<DiskComparison>('/api/diskmap/history/compare', {

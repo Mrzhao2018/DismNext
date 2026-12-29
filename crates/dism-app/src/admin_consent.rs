@@ -215,6 +215,7 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
         | "/api/cleanup/custom/test"
         | "/api/diskmap/history/compare"
         | "/api/diskmap/history/trend"
+        | "/api/diskmap/advice"
         | "/api/diskmap/analyze"
         | "/api/diskmap/duplicates"
         | "/api/diskmap/recycle/review"
@@ -369,6 +370,10 @@ mod tests {
             assert!(check(scans, json!({"kind":kind})).unwrap().is_none());
         }
         let path = r"C:\Users\Example\file.txt";
+        assert!(check("/api/diskmap/advice", json!({"path": path}))
+            .unwrap()
+            .is_none());
+        assert!(check("/api/diskmap/advice/delete", json!({"path": path})).is_err());
         let saved = json!({"kind":"disk_analysis","path":path,"save_history":true});
         assert!(check(scans, saved).unwrap().unwrap().1.contains(path));
         let recycle = json!({"kind":"recycle_path","path":path,"stamp":"stamp"});

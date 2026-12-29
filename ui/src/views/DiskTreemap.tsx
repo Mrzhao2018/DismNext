@@ -1,4 +1,4 @@
-import { squarifyRects } from '../diskAnalysis';
+import { diskNodeKey, diskNodeName, isSharedRow, partialUsage, squarifyRects } from '../diskAnalysis';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type MouseEvent } from 'react';
 import { Badge, Text, tokens } from '@fluentui/react-components';
 import { formatBytes, type DiskTreeNode, type Lang } from '../api';
@@ -45,7 +45,9 @@ function collectTreemapLeaves(
   if (w < 1.2 || h < 1.2 || node.size_bytes <= 0) return;
   if (!node.is_dir || node.children.length === 0 || (w < 6 && h < 6)) {
     const color =
-      node.is_aggregate
+      isSharedRow(node)
+        ? '#7851a4'
+        : node.is_aggregate
         ? '#595959'
         : node.ext
         ? extColorMap.get(node.ext) || '#0078D4'
@@ -101,6 +103,7 @@ type TreemapHover = ReturnType<typeof createTreemapHover>;
 
 interface TreemapCanvasProps {
   className: string;
+  sizeLabel: string;
   root: DiskTreeNode | null;
   lang: Lang;
   activeExt: string | null;
@@ -113,7 +116,7 @@ interface TreemapCanvasProps {
 }
 
 export function TreemapCanvas({
-  className, lang, root: zoomRootNode, activeExt, selectedPath, extColorMap, visible, hover, onSelect, onZoom,
+  className, sizeLabel, lang, root: zoomRootNode, activeExt, selectedPath, extColorMap, visible, hover, onSelect, onZoom,
 }: TreemapCanvasProps) {
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -175,7 +178,7 @@ export function TreemapCanvas({
         activeExt !== null && (leaf.node.is_dir ? true : leaf.node.ext !== activeExt);
       const isSelected =
         selectedPath !== null && selectedPath !== zoomRootNode?.path &&
-        (leaf.node.path === selectedPath || leaf.ancestorPaths.includes(selectedPath));
+        (diskNodeKey(leaf.node) === selectedPath || leaf.ancestorPaths.includes(selectedPath));
 
       ctx.save();
       if (isExtDimmed) {
@@ -212,7 +215,7 @@ export function TreemapCanvas({
         ctx.beginPath();
         ctx.rect(x + 6, y + 2, w - 12, h - 4);
         ctx.clip();
-        const label = leaf.node.is_aggregate ? '+' + leaf.node.aggregate_count : leaf.node.name;
+        const label = diskNodeName(leaf.node, lang);
         ctx.fillStyle = '#ffffff';
         ctx.font = '600 13px "Segoe UI", "Microsoft YaHei UI", sans-serif';
         ctx.shadowColor = 'rgba(0,0,0,0.6)';
@@ -220,14 +223,15 @@ export function TreemapCanvas({
         ctx.fillText(label, x + 7, y + 17);
         if (h >= 46 && w >= 90) {
           ctx.font = '13px "Segoe UI", "Microsoft YaHei UI", sans-serif';
-          ctx.fillText(formatBytes(leaf.node.size_bytes), x + 7, y + 35);
+          const partial = partialUsage(leaf.node) ? (lang === 'zh' ? ' · 部分' : ' · Partial') : '';
+          ctx.fillText(formatBytes(leaf.node.size_bytes) + partial, x + 7, y + 35);
         }
       }
 
       ctx.restore();
     }
 
-  }, [paintedLeaves, canvasSize, activeExt, selectedPath, zoomRootNode]);
+  }, [paintedLeaves, canvasSize, activeExt, selectedPath, zoomRootNode, lang]);
 
   useEffect(() => {
     const overlay = overlayRef.current;
@@ -296,7 +300,7 @@ export function TreemapCanvas({
     <div ref={canvasWrapRef} className={className}>
       <canvas
         ref={canvasRef}
-        aria-label={lang === 'zh' ? '目录占用树图' : 'Disk usage treemap'}
+        aria-label={sizeLabel + (lang === 'zh' ? '树图' : ' treemap')}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }}
         onPointerMove={movePointer}
         onPointerLeave={clearHover}
@@ -306,50 +310,84 @@ export function TreemapCanvas({
       {!paintedLeaves.length && <div style={{
         position: 'absolute', inset: 0, display: 'grid', placeItems: 'center',
         color: tokens.colorNeutralForeground3, pointerEvents: 'none',
-      }}>{lang === 'zh' ? '没有可显示的空间占用' : 'No disk usage to display'}</div>}
+      }}>{zoomRootNode && partialUsage(zoomRootNode)
+        ? (lang === 'zh' ? '测量不完整，暂无已知占用可绘制' : 'Incomplete measurement. No known allocation to plot.')
+        : (lang === 'zh' ? '没有可显示的空间占用' : 'No disk usage to display')}</div>}
       <canvas
         ref={overlayRef}
         aria-hidden="true"
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
       />
+      {hoveredLeaf && <div style={{
+        position: 'absolute', insetInline: 6, [hoveredLeaf.y < canvasSize.h / 2 ? 'bottom' : 'top']: 6,
+        pointerEvents: 'none', padding: '5px 8px', borderRadius: tokens.borderRadiusMedium,
+        background: 'rgba(20, 24, 36, 0.92)', color: '#fff', display: 'flex', gap: 8, alignItems: 'center',
+      }}>
+        <Text truncate wrap={false} size={200} style={{ minWidth: 0, flex: 1 }}>
+          {hoveredLeaf.node.is_aggregate ? diskNodeName(hoveredLeaf.node, lang) : hoveredLeaf.node.path}
+        </Text>
+        <Text weight="semibold" size={200}>
+          {sizeLabel} · {formatBytes(hoveredLeaf.node.size_bytes)}
+          {partialUsage(hoveredLeaf.node) && (lang === 'zh' ? ' · 部分' : ' · Partial')}
+        </Text>
+      </div>}
     </div>
   );
 }
 
-export function TreemapReadout({ hover, selectedNode, logicalSizeLabel, extDescMap, lang }: {
-  hover: TreemapHover;
+export function TreemapReadout({ selectedNode: node, sizeLabel, rootPath, extDescMap, lang }: {
   selectedNode: DiskTreeNode | null;
-  logicalSizeLabel: string;
+  sizeLabel: string;
+  rootPath: string;
   extDescMap: Map<string, string>;
   lang: Lang;
 }) {
-  const activeDisplayNode = useSyncExternalStore(hover.subscribe, hover.get)?.node || selectedNode;
+  const zh = lang === 'zh';
+  if (!node) return <Text size={200}>{zh ? '就绪' : 'Ready'}</Text>;
+  const usage = node.usage;
+  const partial = partialUsage(node);
+  const label = node.is_aggregate ? diskNodeName(node, lang) : node.path;
+  const notes = [];
+  if (isSharedRow(node)) {
+    notes.push(zh ? '只读汇总，同一文件的多个硬链接仅计一次。' : 'Read-only total. Multiple links to one file count once.');
+  }
+  if (usage) {
+    notes.push((zh ? '逻辑大小 ' : 'Logical size ') + formatBytes(usage.logical_bytes));
+    if (usage.shared_bytes > 0) {
+      const reason = node.path === rootPath
+        ? (zh ? '未找齐链接，已计入根目录 ' : 'Incomplete link sets included at root ')
+        : (zh ? '共享部分已计入上级目录 ' : 'Shared data counted in ancestors ');
+      notes.push(reason + formatBytes(usage.shared_bytes));
+    }
+    if (usage.sparse_files) notes.push((zh ? '稀疏文件 ' : 'Sparse files ') + usage.sparse_files.toLocaleString());
+    if (usage.compressed_files) notes.push((zh ? '压缩文件 ' : 'Compressed files ') + usage.compressed_files.toLocaleString());
+    if (usage.offline_entries) notes.push((zh ? '脱机项 ' : 'Offline ') + usage.offline_entries.toLocaleString());
+    if (usage.reparse_entries) notes.push((zh ? '重解析点 ' : 'Reparse points ') + usage.reparse_entries.toLocaleString());
+    if (usage.unreadable_entries) notes.push((zh ? '无法读取 ' : 'Unreadable ') + usage.unreadable_entries.toLocaleString());
+    if (usage.unmeasured_files) notes.push((zh ? '未测得 ' : 'Unmeasured ') + usage.unmeasured_files.toLocaleString());
+  }
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-      {activeDisplayNode ? (
-        <>
-          <Text
-            size={200}
-            truncate
-            style={{ minWidth: 0, fontFamily: tokens.fontFamilyMonospace, color: tokens.colorNeutralForeground1 }}
-            title={activeDisplayNode.path}
-          >
-            {activeDisplayNode.path}
-          </Text>
-          <Badge appearance="tint" color="brand" style={{ flexShrink: 0 }}>
-            {logicalSizeLabel} · {formatBytes(activeDisplayNode.size_bytes)}
-          </Badge>
-          {activeDisplayNode.ext && extDescMap.get(activeDisplayNode.ext) && (
-            <Text size={200} truncate style={{ color: tokens.colorNeutralForeground3, minWidth: 0, maxWidth: "35%" }}>
-              {extDescMap.get(activeDisplayNode.ext)}
-            </Text>
-          )}
-        </>
-      ) : (
-        <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-          {lang === 'zh' ? '就绪' : 'Ready'}
+    <div style={{ minWidth: 0, flex: '1 1 320px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Text size={200} truncate wrap={false} title={label} style={{
+          minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: tokens.fontFamilyMonospace,
+        }}>
+          {label}
         </Text>
-      )}
+        <Badge appearance="tint" color={partial ? 'warning' : 'brand'} style={{ flexShrink: 0 }}>
+          {sizeLabel} · {partial && node.size_bytes === 0 ? '—' : formatBytes(node.size_bytes)}
+          {partial && (zh ? ' · 部分' : ' · Partial')}
+        </Badge>
+        {node.ext && extDescMap.get(node.ext) && (
+          <Text size={200} truncate wrap={false} title={extDescMap.get(node.ext)}
+            style={{ color: tokens.colorNeutralForeground3, minWidth: 0, maxWidth: '30%', flexShrink: 0 }}>
+            {extDescMap.get(node.ext)}
+          </Text>
+        )}
+      </div>
+      {!!notes.length && <Text size={200} block style={{ color: tokens.colorNeutralForeground2, marginTop: 4 }}>
+        {notes.join(' · ')}
+      </Text>}
     </div>
   );
 }

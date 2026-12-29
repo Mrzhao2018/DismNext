@@ -79,6 +79,26 @@ struct Identity<'a> {
     arch: &'a str,
 }
 
+fn valid_family(name: &str, publisher: &str) -> bool {
+    (3..=50).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+        && publisher.len() == 13
+        && publisher.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Path hints only. Neither folder name proves a user's package registration.
+pub(crate) fn family_folder_name(family: &str) -> Option<&str> {
+    let (name, publisher) = family.split_once('_')?;
+    valid_family(name, publisher).then_some(name)
+}
+
+pub(crate) fn package_folder_name(full: &str) -> Option<&str> {
+    identity(full).map(|id| id.name)
+}
+
 fn identity(full: &str) -> Option<Identity<'_>> {
     if full.len() > 128 {
         return None;
@@ -91,13 +111,7 @@ fn identity(full: &str) -> Option<Identity<'_>> {
     let publisher = parts.next()?;
     if parts.next().is_some()
         || !resource.is_empty()
-        || !(3..=50).contains(&name.len())
-        || !name.as_bytes()[0].is_ascii_alphanumeric()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
-        || publisher.len() != 13
-        || !publisher.bytes().all(|b| b.is_ascii_alphanumeric())
+        || !valid_family(name, publisher)
         || !matches!(
             arch.to_ascii_lowercase().as_str(),
             "x64" | "x86" | "arm" | "arm64" | "neutral" | "x86a64"

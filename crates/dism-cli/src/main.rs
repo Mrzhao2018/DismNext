@@ -5,7 +5,7 @@ use dism_core::cleaner::{
     execute_cleanup, scan_all, scan_all_with_summary, scan_rule_preview, CleanupExecutionReport,
     CleanupLease, FileStatus, ReviewedCleanup, CLEANUP_REVIEW_TTL,
 };
-use dism_core::diskmap::{analyze_path_with_options, DiskAllocation};
+use dism_core::diskmap::analyze_path_with_options;
 use dism_core::drivers::{delete_driver, export_drivers, list_drivers};
 use dism_core::evaluator::eval_condition;
 use dism_core::features::{list_optional_features, set_feature_enabled, FeatureCategory};
@@ -21,6 +21,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod diskmap;
 mod tools;
 
 #[derive(Parser)]
@@ -90,7 +91,7 @@ enum Commands {
         path: Option<PathBuf>,
         #[arg(long, default_value_t = 4)]
         depth: usize,
-        /// Also measure allocated file data on NTFS, counting hard links once
+        /// Rank by NTFS file allocation, counting hard links once. JSON includes both views.
         #[arg(long)]
         allocated: bool,
         #[arg(long)]
@@ -627,75 +628,7 @@ fn main() -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                println!(
-                    "=== Disk Analysis: {} ({} ms) ===",
-                    report.root_path, report.elapsed_ms
-                );
-                println!(
-                    "Logical size: {} | Files: {} | Dirs: {}",
-                    fmt_bytes(report.total_bytes),
-                    report.total_files,
-                    report.total_dirs
-                );
-                if let Some(allocation) = &report.allocation {
-                    match allocation {
-                        DiskAllocation::Measured {
-                            allocated_bytes,
-                            hard_link_aliases,
-                            unmeasured_files,
-                            unreadable_entries,
-                        } => println!(
-                            "Measured NTFS file data: {} | Hard-link aliases excluded: {} | Unmeasured files: {} | Unreadable entries: {}",
-                            fmt_bytes(*allocated_bytes),
-                            hard_link_aliases,
-                            unmeasured_files,
-                            unreadable_entries
-                        ),
-                        DiskAllocation::UnsupportedFileSystem => {
-                            println!("Allocation measurement is supported on NTFS volumes.")
-                        }
-                        DiskAllocation::Unavailable => {
-                            println!("Could not query the target volume for allocation measurement.")
-                        }
-                    }
-                }
-                println!("\nTop Subdirectories / Entries:");
-                for ch in report.tree.children.iter().take(15) {
-                    let pct = if report.total_bytes > 0 {
-                        (ch.size_bytes as f64 / report.total_bytes as f64) * 100.0
-                    } else {
-                        0.0
-                    };
-                    println!(
-                        "  {:>10} ({:5.1}%)  {} {}",
-                        fmt_bytes(ch.size_bytes),
-                        pct,
-                        if ch.is_dir { "[DIR]" } else { "     " },
-                        ch.name
-                    );
-                }
-                println!("\nTop Extensions:");
-                for ext in report.extensions.iter().take(10) {
-                    println!(
-                        "  {:<12} {:>10} ({} files)",
-                        ext.ext,
-                        fmt_bytes(ext.size_bytes),
-                        ext.file_count
-                    );
-                }
-                println!("\nLargest Files by Logical Size:");
-                for lf in report.largest_files.iter().take(10) {
-                    let allocation = lf
-                        .allocated_bytes
-                        .map(|bytes| format!(" (allocated {})", fmt_bytes(bytes)))
-                        .unwrap_or_default();
-                    println!(
-                        "  {:>10}  {}{}",
-                        fmt_bytes(lf.size_bytes),
-                        lf.path,
-                        allocation
-                    );
-                }
+                diskmap::write_report(io::stdout().lock(), &report)?;
             }
         }
         Commands::Wim { path, json } => {

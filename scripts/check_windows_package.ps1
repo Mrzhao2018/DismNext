@@ -109,6 +109,19 @@ try {
         if ($LASTEXITCODE -ne 0 -or $preview.id -cne 'custom-release-smoke' -or $preview.cleanable_count -ne 1) {
             throw 'Could not preview the v2.0.0 custom rule.'
         }
+        $disk = & $cli diskmap $inputDir --allocated --json | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $disk.total_files -ne 1 -or
+            $disk.total_bytes -ne (Get-Item -LiteralPath $inputFile).Length -or
+            $disk.allocation.status -notin @('measured', 'unsupported_file_system')) {
+            throw 'Disk analysis lost the logical size or failed to query the test volume.'
+        }
+        if ($disk.allocation.status -eq 'measured' -and (
+            !$disk.allocated_view.tree -or
+            $disk.allocated_view.tree.usage.logical_bytes -ne $disk.total_bytes -or
+            $disk.allocated_view.tree.size_bytes -ne $disk.allocation.allocated_bytes -or
+            $disk.allocated_view.extensions[0].size_bytes -ne $disk.allocation.allocated_bytes)) {
+            throw 'NTFS rankings disagree with allocation totals.'
+        }
         $history = @(& $cli snapshot list --json | ConvertFrom-Json)
         if ($LASTEXITCODE -ne 0 -or $history.Count -ne 1 -or $history[0].id -cne 'release-smoke-snapshot' -or
             $history[0].records[0].previous.vtype -cne 'REG_DWORD') {
@@ -137,6 +150,7 @@ try {
             throw 'The packaged CLI failed the MCP initialize or tools/list check.'
         }
         $mcpCleanupMessages = @(
+            '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dismnext_review_cleanup","arguments":{"rule_ids":["clean-016","clean-060"]}}}',
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dismnext_review_cleanup","arguments":{"rule_ids":["custom-release-smoke"]}}}',
             '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"dismnext_execute_cleanup","arguments":{"rule_ids":["custom-release-smoke"],"dry_run":false}}}',
             '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"dismnext_confirm_cleanup","arguments":{"plan_id":"an-unreviewed-id"}}}'
@@ -144,6 +158,10 @@ try {
         $cleanupReplies = @($mcpCleanupMessages | & $cli mcp | ForEach-Object { $_ | ConvertFrom-Json })
         if ($LASTEXITCODE -ne 0) { throw 'The MCP review process exited with an error.' }
         $review = ($cleanupReplies | Where-Object id -eq 3).result.content[0].text | ConvertFrom-Json
+        $readOnly = ($cleanupReplies | Where-Object id -eq 6).result.content[0].text | ConvertFrom-Json
+        if (!$readOnly.report -or $readOnly.plan_id -or $readOnly.report.outcomes.Count -ne 0) {
+            throw 'Installer inventory rules must not produce a cleanup plan.'
+        }
         if (!$review.plan_id -or $review.report.total_deleted_files -ne 1 -or
             !($cleanupReplies | Where-Object id -eq 4).result.isError -or
             !($cleanupReplies | Where-Object id -eq 5).result.isError -or
