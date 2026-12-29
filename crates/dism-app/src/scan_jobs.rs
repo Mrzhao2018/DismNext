@@ -348,6 +348,35 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_scan_cannot_be_cancelled_after_history_commit_begins() {
+        let jobs = Arc::new(ScanJobs::<ScanProgress>::default());
+        for cancel_first in [true, false] {
+            let scan = jobs
+                .reserve(ScanLane::CleanupRules, Some(JobLabel::default()))
+                .unwrap();
+            let id = scan.job.info.id;
+            if cancel_first {
+                jobs.cancel(id).unwrap();
+            }
+            let result = scan.job.progress.begin_commit().map(|()| {
+                jobs.cancel(id).unwrap();
+                let status = jobs.status(id).unwrap();
+                assert_eq!(status["state"], "running");
+                assert_eq!(status["progress"]["can_cancel"], false);
+                json!("published")
+            });
+            assert_eq!(result.is_err(), cancel_first);
+            scan.finish(result);
+            let expected = if cancel_first {
+                json!({ "state": "cancelled" })
+            } else {
+                json!({ "state": "completed", "result": "published" })
+            };
+            assert_eq!(jobs.status(id).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn cancellation_releases_the_shared_slot_only_after_the_worker_stops() {
         let jobs = Arc::new(ScanJobs::<ScanProgress>::default());
         let (started, working) = mpsc::channel();

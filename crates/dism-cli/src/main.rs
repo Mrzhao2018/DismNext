@@ -911,6 +911,12 @@ fn main() -> Result<()> {
 }
 
 fn write_cleanup_report(mut output: impl Write, report: &CleanupExecutionReport) -> io::Result<()> {
+    if report.history_saved == Some(false) {
+        writeln!(
+            output,
+            "Warning: cleanup completed, but its history could not be saved."
+        )?;
+    }
     writeln!(
         output,
         "{}: {} targets ({} total size), {} skipped",

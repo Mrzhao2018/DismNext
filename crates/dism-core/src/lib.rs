@@ -1,6 +1,7 @@
 pub mod appx;
 pub mod catalog;
 pub mod cleaner;
+pub mod cleanup_history;
 mod com;
 pub mod components;
 mod disk_allocation;

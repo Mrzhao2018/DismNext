@@ -153,13 +153,16 @@ pub(super) fn handle(
                 }
                 ScanRequest::CleanupRules { scope } => {
                     let started = Instant::now();
+                    let observation = dism_core::cleanup_history::Observation::start();
                     let sys = SystemInfo::collect();
                     let rules = app.catalog.read().unwrap().scoped_rules(scope).into_owned();
                     let inventory = (scope == CleanupScope::Apps)
                         .then(|| scan_application_inventory(progress)).transpose()?;
                     let results = scan_all_with_progress(&rules, &sys, progress)?;
-                    if progress.is_cancelled() {
-                        return Err(dism_core::scan_progress::ScanCancelled.into());
+                    // The trend sample and the scan result share one cancellation boundary.
+                    progress.begin_commit()?;
+                    if observation.finish(&rules, &results.items).is_err() {
+                        eprintln!("Could not save cleanup trend sample.");
                     }
                     // Only a complete scan may replace the dashboard / health report cache.
                     Ok(match scope {

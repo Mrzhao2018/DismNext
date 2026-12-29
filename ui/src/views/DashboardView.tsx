@@ -20,6 +20,7 @@ import {
   SettingsRegular, ToolboxRegular,
 } from '@fluentui/react-icons';
 import { DriveIllustration } from './DriveIllustration';
+import { RecentCleanup } from './RecentCleanup';
 import { InstallerCacheDetails } from './InstallerCacheDetails';
 import './overview.css';
 import {
@@ -50,6 +51,7 @@ export type DashboardTargetTab =
   | 'snapshots';
 
 interface Props {
+  visible?: boolean;
   lang: Lang;
   sysPayload: SysInfoPayload | null;
   cleanupEntries: CleanupRuleEntry[] | null;
@@ -73,6 +75,7 @@ const KEY_FEATURES = [
 ];
 
 export const DashboardView: React.FC<Props> = ({
+  visible = true,
   lang,
   sysPayload,
   cleanupEntries,
@@ -272,6 +275,8 @@ export const DashboardView: React.FC<Props> = ({
           </div>
         </section>
       </div>
+
+      {visible && <RecentCleanup lang={lang} scanning={scanning} />}
 
       <section>
         <div className="overview-bar overview-heading">

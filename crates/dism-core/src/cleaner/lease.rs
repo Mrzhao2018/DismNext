@@ -33,7 +33,17 @@ pub struct CleanupLease(OwnedHandle, PhantomData<Rc<()>>);
 
 impl CleanupLease {
     pub fn try_acquire() -> Result<Self> {
-        Self::acquire_named(r"Global\DismNext-Cleanup-v1")
+        // Parallel fixtures have independent targets and history directories.
+        // Mutual exclusion itself is tested below against a shared named mutex.
+        #[cfg(test)]
+        let name = &format!(
+            r"Local\DismNext-Cleanup-Test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        #[cfg(not(test))]
+        let name = r"Global\DismNext-Cleanup-v1";
+        Self::acquire_named(name)
     }
 
     fn acquire_named(name: &str) -> Result<Self> {

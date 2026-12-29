@@ -647,6 +647,60 @@ mod tests {
     }
 
     #[test]
+    fn mcp_history_records_only_the_consumed_confirmation() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "dn-mcp-history-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        std::fs::create_dir(&dir)?;
+        let file = dir.join("synthetic.txt");
+        std::fs::write(&file, b"fixture")?;
+        let mut catalog = crate::catalog::parse_embedded_catalog()?;
+        let mut rules: Value = serde_json::from_str(include_str!(
+            "../../../scripts/fixtures/v2.0.0/custom_rules.json"
+        ))?;
+        rules[0]["scans"][0]["actions"][0]["root_path"] = json!(dir);
+        catalog.cleanup_rules = serde_json::from_value(rules)?;
+        let mut reviews = CleanupReviews::default();
+        let mut call = |name, args: Value| {
+            dispatch_tool_call(
+                name,
+                &args,
+                &catalog,
+                &mut reviews,
+                &ScanProgress::default(),
+            )
+        };
+        let count = || -> Result<usize> {
+            Ok(
+                serde_json::to_value(crate::cleanup_history::read()?)?["records"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+            )
+        };
+        let ids = json!({"rule_ids":["custom-release-smoke"]});
+        call("dismnext_execute_cleanup", ids.clone())?;
+        let review = call("dismnext_review_cleanup", ids.clone())?;
+        let discarded = json!({"plan_id": review["plan_id"]});
+        call("dismnext_discard_cleanup_review", discarded.clone())?;
+        assert!(call("dismnext_confirm_cleanup", discarded).is_err());
+        assert_eq!(count()?, 0);
+        let review = call("dismnext_review_cleanup", ids)?;
+        assert_eq!(review["report"]["total_deleted_files"], 1);
+        let plan = json!({"plan_id": review["plan_id"]});
+        let report = call("dismnext_confirm_cleanup", plan.clone())?;
+        assert_eq!(report["history_saved"], true);
+        assert_eq!(report["total_deleted_bytes"], 7);
+        assert!(call("dismnext_confirm_cleanup", plan).is_err());
+        assert_eq!(count()?, 1);
+        assert!(!file.exists());
+        std::fs::remove_dir(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn mcp_initialize_and_notifications() {
         let catalog = test_catalog();
         let init_req = json!({

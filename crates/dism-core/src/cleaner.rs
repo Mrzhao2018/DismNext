@@ -121,6 +121,9 @@ pub struct CleanupActionTotals {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CleanupExecutionReport {
+    /// Absent for simulations, empty plans or disabled recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_saved: Option<bool>,
     pub dry_run: bool,
     pub total_deleted_bytes: u64,
     pub total_deleted_files: usize,
@@ -632,6 +635,7 @@ fn cleanup_report(mut outcomes: Vec<RuleCleanOutcome>, dry_run: bool) -> Cleanup
         outcome.dry_run = dry_run;
     }
     CleanupExecutionReport {
+        history_saved: None,
         dry_run,
         total_deleted_bytes: outcomes.iter().map(|o| o.deleted_bytes).sum(),
         total_deleted_files: outcomes.iter().map(|o| o.deleted_files).sum(),
@@ -1704,6 +1708,11 @@ mod tests {
         assert!(shared.exists() && only_b.exists());
 
         let real = execute_cleanup(&rules, &selected, &sys, false);
+        assert_eq!(real.history_saved, Some(true));
+        let history = serde_json::to_value(crate::cleanup_history::read().unwrap()).unwrap();
+        assert_eq!(history["records"].as_array().unwrap().len(), 1);
+        assert_eq!(history["records"][0]["estimated_bytes"], 4);
+        assert_eq!(history["records"][0]["deleted_bytes"], 4);
         assert_eq!(real.total_deleted_bytes, dry.total_deleted_bytes);
         assert_eq!(real.total_deleted_files, dry.total_deleted_files);
         assert_eq!(real.outcomes[1].deleted_files, 0);

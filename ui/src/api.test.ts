@@ -92,6 +92,22 @@ describe('desktop API session', () => {
     ]);
   });
 
+  it('requests cleanup history without a filter and sends only explicit mutations', async () => {
+    const { fetch } = mockSession('', token);
+    fetch.mockImplementation(() => Promise.resolve(Response.json({})));
+    const { api } = await import('./api');
+    await api.getCleanupHistory();
+    await api.setCleanupHistoryEnabled(false);
+    await api.deleteCleanupHistory('a'.repeat(32));
+    await api.clearCleanupHistory();
+    expect(fetch.mock.calls[0][0]).toBe('/api/cleanup/history');
+    expect(fetch.mock.calls.slice(1).map(([path, options]) => [path, options.method, JSON.parse(options.body)])).toEqual([
+      ['/api/cleanup/history/settings', 'POST', { enabled: false }],
+      ['/api/cleanup/history/delete', 'POST', { id: 'a'.repeat(32) }],
+      ['/api/cleanup/history/clear', 'POST', { confirm: true }],
+    ]);
+  });
+
   it('requests the read-only component inventory and a fresh desktop list without an uninstall payload', async () => {
     const { fetch } = mockSession('', token);
     fetch.mockImplementation(() => Promise.resolve(Response.json({})));

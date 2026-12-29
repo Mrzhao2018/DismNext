@@ -8,6 +8,7 @@ use dism_core::cleaner::{
     execute_cleanup, is_deferred_system_task_proc, scan_all_with_summary, scan_custom_proc_name,
     scan_rule_preview, CleanupLease, CleanupReviewUnavailable, CleanupScanResult, ReviewedCleanup,
 };
+use dism_core::cleanup_history;
 use dism_core::evaluator::eval_condition;
 use dism_core::report::{generate_localized_health_report, ReportLanguage};
 use dism_core::{Catalog, CustomRuleInput, SystemInfo};
@@ -15,6 +16,21 @@ use serde::Deserialize;
 use std::{collections::HashMap, time::Instant};
 use tiny_http::Method;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistorySettings {
+    enabled: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryDelete {
+    id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryClear {
+    confirm: bool,
+}
 #[derive(Deserialize)]
 struct ExecuteReq {
     rule_ids: Vec<String>,
@@ -85,6 +101,24 @@ pub(super) fn handle(
 ) -> Result<serde_json::Value> {
     let sys = SystemInfo::collect();
     match (req.method(), path) {
+        (&Method::Get, "/api/cleanup/history") => {
+            Ok(serde_json::to_value(cleanup_history::read()?)?)
+        }
+        (&Method::Post, "/api/cleanup/history/settings") => {
+            let settings: HistorySettings = read_json_body(req)?;
+            Ok(serde_json::to_value(cleanup_history::set_enabled(
+                settings.enabled,
+            )?)?)
+        }
+        (&Method::Post, "/api/cleanup/history/delete") => {
+            let payload: HistoryDelete = read_json_body(req)?;
+            Ok(serde_json::to_value(cleanup_history::delete(&payload.id)?)?)
+        }
+        (&Method::Post, "/api/cleanup/history/clear") => {
+            let payload: HistoryClear = read_json_body(req)?;
+            anyhow::ensure!(payload.confirm, "Explicit confirmation required");
+            Ok(serde_json::to_value(cleanup_history::clear()?)?)
+        }
         (&Method::Get, "/api/cleanup/rules") => {
             let cat = state.catalog.read().unwrap();
             let cache = state.scan_cache.read().unwrap();
@@ -103,7 +137,12 @@ pub(super) fn handle(
             let started = Instant::now();
             let results = state.scan_jobs.run_inline(ScanLane::CleanupRules, || {
                 let rules = state.catalog.read().unwrap().cleanup_rules.clone();
-                Ok(scan_all_with_summary(&rules, &sys))
+                let observation = cleanup_history::Observation::start();
+                let result = scan_all_with_summary(&rules, &sys);
+                if observation.finish(&rules, &result.items).is_err() {
+                    eprintln!("Could not save cleanup trend sample.");
+                }
+                Ok(result)
             })?;
             Ok(state.publish_cleanup_scan(results, started))
         }
@@ -177,11 +216,11 @@ pub(super) fn handle(
                 state.invalidate_cleanup(&mut operation);
                 plan
             };
-            let report = plan.confirm(&lease);
+            let (report, before, after) = plan.confirm_with_system(&lease);
             Ok(serde_json::json!({
                 "report": report,
-                "before_disk": sys.system_disk,
-                "system": SystemInfo::collect()
+                "before_disk": before,
+                "system": after
             }))
         }
         (&Method::Post, "/api/cleanup/discard-review") => {

@@ -286,8 +286,19 @@ function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
     Write-Output 'Packaged desktop verified developer scope, age filtering, dry run, review and changed-target protection.'
 }
 
-function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $Files) {
+function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $Files, [string] $LocalData) {
     $api = "$BaseUrl/api/cleanup"
+    # Elevated instances reject a redirected LocalAppData. Only inspect the
+    # isolated profile established for the standard-user portable process.
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    $testHistory = !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($testHistory) {
+        $initial = Invoke-RestMethod -Uri "$api/history" -Headers $sessionHeaders -TimeoutSec 10
+        if (!$initial.enabled -or !$initial.samples.Count -or
+            !($initial.records.rules.id -contains 'clean-095')) {
+            throw 'The completed developer scan and cleanup should appear in isolated history.'
+        }
+    }
     $rules = (Invoke-RestMethod -Uri "$api/rules" -Headers $sessionHeaders -TimeoutSec 10).items.rule
     $manualIds = @('clean-003', 'clean-005', 'clean-006', 'clean-007', 'clean-014', 'clean-043', 'clean-051', 'clean-094')
     foreach ($id in $manualIds) {
@@ -367,6 +378,23 @@ function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $F
     $null = Invoke-CleanupPost "$api/confirm" $plan 409
     if ([IO.File]::ReadAllText($Files.ready) -cne 'created after cleanup') {
         throw 'Confirming a consumed cleanup plan changed a file.'
+    }
+    if ($testHistory) {
+        $history = Invoke-RestMethod -Uri "$api/history" -Headers $sessionHeaders -TimeoutSec 10
+        $entry = $history.records[0]
+        if (!$report.history_saved -or $history.records.Count -ne ($initial.records.Count + 1) -or
+            $entry.rules.Count -ne 1 -or $null -ne $entry.rules[0].id -or
+            $entry.estimated_bytes -ne $prepared.report.total_deleted_bytes -or
+            $entry.deleted_bytes -ne $report.total_deleted_bytes -or $entry.skipped_files -ne 3 -or
+            $entry.disk.before_bytes -ne $result.before_disk.free_bytes -or
+            $entry.disk.after_bytes -ne $result.system.system_disk.free_bytes) {
+            throw 'History must record only the consumed plan with the exact measured change.'
+        }
+        $file = Join-Path $LocalData 'DismNext/cleanup-history/history.json'
+        if ([IO.File]::ReadAllText($file) -match 'release-smoke|compatibility test|\.txt|[a-z]:\\\\[^"]') {
+            throw 'History persisted a private identifier, label or file path.'
+        }
+        Write-Output 'Packaged desktop verified history measurements, privacy and exactly one confirmed record.'
     }
     Write-Output 'Packaged desktop verified cleanup scope, cancellation, single use, and manual-only rule levels.'
 }
@@ -541,7 +569,7 @@ try {
         Test-AppCache $baseUrl $appFixture
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
-        Test-CleanupReview $baseUrl $scratch $files
+        Test-CleanupReview $baseUrl $scratch $files $start.Environment['LOCALAPPDATA']
     }
 } finally {
     if ($process) {

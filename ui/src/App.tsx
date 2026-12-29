@@ -286,6 +286,7 @@ const AppShell: React.FC<{
         <Suspense fallback={viewLoading}>
           <div hidden={tab !== 'dashboard'} style={{ height: '100%' }}>
             <DashboardView
+              visible={tab === 'dashboard'}
               lang={lang}
               sysPayload={sysPayload}
               cleanupEntries={cleanupEntries}

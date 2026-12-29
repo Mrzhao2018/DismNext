@@ -74,7 +74,9 @@ impl ScanProgress {
         Ok(())
     }
 
-    pub(crate) fn begin_commit(&self) -> Result<()> {
+    /// Call once before publishing a scan or writing its results. If cancellation
+    /// wins, return without side effects. Later cancellation requests are ignored.
+    pub fn begin_commit(&self) -> Result<()> {
         self.state
             .lifecycle
             .compare_exchange(RUNNING, COMMITTING, Ordering::Relaxed, Ordering::Relaxed)

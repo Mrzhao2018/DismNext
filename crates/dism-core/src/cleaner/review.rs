@@ -72,6 +72,7 @@ impl std::error::Error for CleanupReviewUnavailable {}
 
 /// Desktop cleanup plan. Execution consumes the plan and only considers its captured targets.
 pub struct ReviewedCleanup {
+    history: crate::cleanup_history::Estimate,
     outcomes: Vec<RuleCleanOutcome>,
     files: Vec<(PlannedTarget, TargetStamp)>,
     directories: Vec<(usize, CleanupPath, TargetStamp)>,
@@ -142,6 +143,7 @@ impl ReviewedCleanup {
             preview[*owner].review.get_or_insert_default().directories += 1;
         }
         let plan = Self {
+            history: crate::cleanup_history::Estimate::capture(rules, &preview),
             outcomes,
             files,
             directories: reviewed_dirs,
@@ -150,8 +152,26 @@ impl ReviewedCleanup {
         (plan, cleanup_report(preview, true))
     }
 
-    pub fn confirm(self, _lease: &super::CleanupLease) -> CleanupExecutionReport {
-        self.execute()
+    pub fn confirm(self, lease: &super::CleanupLease) -> CleanupExecutionReport {
+        self.confirm_with_system(lease).0
+    }
+
+    /// Measure inside the lease, after any native prompt. The immediate
+    /// report and the saved entry must share the exact same disk samples.
+    pub fn confirm_with_system(
+        mut self,
+        _lease: &super::CleanupLease,
+    ) -> (
+        CleanupExecutionReport,
+        crate::sysinfo::DiskStats,
+        SystemInfo,
+    ) {
+        let estimate = std::mem::take(&mut self.history);
+        let before = SystemInfo::collect().system_disk;
+        let mut report = self.execute();
+        let after = SystemInfo::collect();
+        report.history_saved = estimate.save(&report, &before, &after);
+        (report, before, after)
     }
 
     pub(super) fn blocked(mut self, error: anyhow::Error) -> CleanupExecutionReport {

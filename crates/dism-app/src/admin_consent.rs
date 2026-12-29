@@ -236,6 +236,21 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
     let data: Value = serde_json::from_slice(body).context("无法核对操作请求。")?;
     let get = |key: &str| field(&data[key]);
     let operation = match path {
+        "/api/cleanup/history/settings" => (
+            "更改清理历史设置",
+            format!(
+                "{}本机清理记录和空间趋势采样。已保存的记录会保留。",
+                toggle(&data["enabled"])?
+            ),
+        ),
+        "/api/cleanup/history/delete" => (
+            "删除一条清理历史",
+            format!("记录编号 {}。只删除历史记录，不改动原文件。", get("id")?),
+        ),
+        "/api/cleanup/history/clear" if data["confirm"] == true => (
+            "清空清理历史",
+            "删除当前用户的全部清理记录、空间趋势和缓存再增长数据。不会改动原文件。".to_owned(),
+        ),
         "/api/cleanup/execute" if data["dry_run"] == true => return Ok(None),
         "/api/scans/start" => match get("kind")? {
             "developer_components"
@@ -354,6 +369,26 @@ mod tests {
 
     fn check(path: &str, body: Value) -> Result<Prompt> {
         prompt(path, &serde_json::to_vec(&body)?)
+    }
+
+    #[test]
+    fn history_mutations_require_specific_consent() {
+        let settings = "/api/cleanup/history/settings";
+        for enabled in [true, false] {
+            assert!(check(settings, json!({"enabled":enabled}))
+                .unwrap()
+                .is_some());
+        }
+        assert!(check(settings, json!({"enabled":"false"})).is_err());
+        let delete = "/api/cleanup/history/delete";
+        assert!(check(delete, json!({})).is_err());
+        assert!(check(delete, json!({"id":"b".repeat(32)}))
+            .unwrap()
+            .is_some());
+        let clear = "/api/cleanup/history/clear";
+        assert!(check(clear, json!({"confirm":true})).unwrap().is_some());
+        assert!(check(clear, json!({"confirm":false})).is_err());
+        assert!(check(clear, json!({})).is_err());
     }
 
     #[test]

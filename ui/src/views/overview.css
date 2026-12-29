@@ -60,6 +60,15 @@
 .overview dl div:nth-child(2) i { background: var(--colorNeutralStroke1); }
 .overview dd { white-space: nowrap; font-weight: 650; }
 .overview-heading { margin: 0 2px 11px; }
+.recent-cleanup { display: flex; gap: var(--space); align-items: center; padding: 15px var(--pad); flex-wrap: wrap; }
+.recent-cleanup > div { display: grid; gap: 3px; min-width: 0; flex: 1 1 126px; }
+.recent-cleanup > div:first-child { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; }
+.recent-cleanup > div:first-child svg { font-size: 23px; color: var(--accent); }
+.recent-cleanup > p { flex: 1 1 210px; }
+.recent-cleanup span, .recent-cleanup > p { color: var(--muted); font-size: var(--fontSizeBase200); }
+.recent-cleanup strong { font-size: var(--fontSizeBase300); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.recent-cleanup button { margin-inline-start: auto; }
+.recent-cleanup button span { font-size: inherit; color: inherit; }
 .overview-cards, .overview-tools { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
 .overview-cards { gap: var(--space); }
 .overview button.overview-stat, .overview-tools button {

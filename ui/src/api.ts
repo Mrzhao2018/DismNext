@@ -149,11 +149,57 @@ export interface RuleCleanOutcome {
 }
 
 export interface CleanupExecutionReport {
+  history_saved?: boolean;
   dry_run: boolean;
   total_deleted_bytes: number;
   total_deleted_files: number;
   total_skipped_files: number;
   outcomes: RuleCleanOutcome[];
+}
+
+export interface CleanupHistoryRule {
+  id: string | null;
+  name: LocalizedText;
+  estimated_bytes: number;
+  deleted_bytes: number;
+  deleted_files: number;
+  directories?: number;
+  skipped_files: number;
+  failed_files: number;
+  actions: RuleCleanOutcome['actions'];
+}
+export interface CleanupHistoryRecord {
+  id: string;
+  recorded_at: string;
+  is_admin: boolean;
+  estimated_bytes: number;
+  deleted_bytes: number;
+  deleted_files: number;
+  skipped_files: number;
+  failed_files: number;
+  rules: CleanupHistoryRule[];
+  disk: { root: string; before_bytes: number; after_bytes: number; delta_bytes: number } | null;
+}
+export interface CleanupHistorySample {
+  recorded_at: string;
+  root: string;
+  free_bytes: number;
+}
+export interface CacheGrowth {
+  id: string;
+  name: LocalizedText;
+  is_admin: boolean;
+  cleaned_at: string;
+  baseline_at: string;
+  baseline_bytes: number;
+  latest_at: string;
+  latest_bytes: number;
+}
+export interface CleanupHistory {
+  enabled: boolean;
+  records: CleanupHistoryRecord[];
+  samples: CleanupHistorySample[];
+  growth: CacheGrowth[];
 }
 
 export interface CleanupReview {
@@ -992,6 +1038,13 @@ export const api = {
       method: 'POST',
     }),
   getCleanupRules: () => reqJson<CleanupRulesPayload>('/api/cleanup/rules'),
+  getCleanupHistory: () => reqJson<CleanupHistory>('/api/cleanup/history'),
+  setCleanupHistoryEnabled: (enabled: boolean) =>
+    reqJson<CleanupHistory>('/api/cleanup/history/settings', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  deleteCleanupHistory: (id: string) =>
+    reqJson<CleanupHistory>('/api/cleanup/history/delete', { method: 'POST', body: JSON.stringify({ id }) }),
+  clearCleanupHistory: () =>
+    reqJson<CleanupHistory>('/api/cleanup/history/clear', { method: 'POST', body: JSON.stringify({ confirm: true }) }),
   previewCleanup: (id: string, signal?: AbortSignal) =>
     reqJson<CleanupScanResult>(`/api/cleanup/preview?id=${encodeURIComponent(id)}`, { signal }),
   simulateCleanup: (rule_ids: string[], scope: CleanupScope = 'all') =>

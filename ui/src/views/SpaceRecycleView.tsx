@@ -5,6 +5,7 @@ import {
 import { useMaintenance } from '../MaintenanceJobs';
 import { CleanupOverview } from './CleanupOverview';
 import { CleanupDetails } from './CleanupDetails';
+import { CleanupHistoryDialog } from './CleanupHistoryDialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
@@ -39,6 +40,7 @@ import {
   ChevronRight16Regular,
   Code20Regular,
   Delete24Regular,
+  History20Regular,
   LockClosed16Regular,
   PlayRegular,
   Search20Regular,
@@ -241,6 +243,10 @@ const CleanupWorkspace: React.FC<Props & {
   const lastReport = lastResult?.report;
   const change = lastResult?.diskChange;
   const [reportOpen, setReportOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyWarning = lastReport?.history_saved === false && !lastReport.dry_run
+    ? (lang === 'zh' ? '清理历史保存失败。本次执行结果仍然有效。'
+      : 'Could not save cleanup history. This does not affect the results of this run.') : null;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   React.useLayoutEffect(() => {
@@ -642,11 +648,17 @@ const CleanupWorkspace: React.FC<Props & {
             {zh ? '应用深度清理' : 'Deep app cleanup'}
           </Tab>
         </TabList>
-        <Button appearance="primary" disabled={busy} icon={scanning ? <Spinner size="tiny" /> : <Search20Regular />}
-          onClick={() => void onScan()}>
-          {scanning ? (zh ? '正在扫描…' : 'Scanning…') : labels.scan}
-        </Button>
+        <div className={styles.line}>
+          <Button disabled={busy} icon={<History20Regular />} onClick={() => setHistoryOpen(true)}>
+            {zh ? '清理历史' : 'Cleanup history'}
+          </Button>
+          <Button appearance="primary" disabled={busy} icon={scanning ? <Spinner size="tiny" /> : <Search20Regular />}
+            onClick={() => void onScan()}>
+            {scanning ? (zh ? '正在扫描…' : 'Scanning…') : labels.scan}
+          </Button>
+        </div>
       </div>
+      <CleanupHistoryDialog lang={lang} open={visible && historyOpen} onClose={() => setHistoryOpen(false)} />
       {taskNotice && (
         <MessageBar intent="success">
           <MessageBarBody><Text style={{ whiteSpace: 'pre-wrap' }}>{taskNotice}</Text></MessageBarBody>
@@ -658,7 +670,7 @@ const CleanupWorkspace: React.FC<Props & {
         </MessageBar>
       )}
       {lastReport && (
-        <MessageBar intent={failedCount > 0 || (!lastReport.dry_run && lastReport.total_skipped_files > 0) ? 'warning' : lastReport.dry_run ? 'info' : 'success'}>
+        <MessageBar intent={historyWarning || failedCount > 0 || (!lastReport.dry_run && lastReport.total_skipped_files > 0) ? 'warning' : lastReport.dry_run ? 'info' : 'success'}>
           <MessageBarBody>
             <MessageBarTitle>
               {lastReport.dry_run
@@ -674,6 +686,7 @@ const CleanupWorkspace: React.FC<Props & {
             <Button size="small" appearance="subtle" onClick={() => setReportOpen(true)}>
               {lang === 'zh' ? '查看明细' : 'View Details'}
             </Button>
+            {historyWarning && <Text block>{historyWarning}</Text>}
           </MessageBarBody>
         </MessageBar>
       )}
@@ -1118,6 +1131,9 @@ const CleanupWorkspace: React.FC<Props & {
             <DialogContent>
               {lastReport && (
                 <>
+                  {historyWarning && <MessageBar intent="warning">
+                    <MessageBarBody>{historyWarning}</MessageBarBody>
+                  </MessageBar>}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 }}>
                     {!lastReport.dry_run && (
                       <Text>
