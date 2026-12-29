@@ -4,7 +4,7 @@ use crate::drivers::list_drivers;
 use crate::fmt_bytes;
 use crate::startup::{list_scheduled_tasks, list_startup_items, list_third_party_services};
 use crate::sysinfo::SystemInfo;
-use crate::systasks::get_system_task_status;
+use crate::systasks::{get_system_task_status, InstallerCacheStatus};
 use crate::uninstaller::list_win32_apps;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -33,6 +33,8 @@ pub struct HealthReportPayload {
     pub recommended_bytes: u64,
     pub outdated_drivers_count: usize,
     pub outdated_drivers_bytes: u64,
+    #[serde(default)]
+    pub installer_cache: InstallerCacheStatus,
     pub orphaned_installer_count: usize,
     pub orphaned_installer_bytes: u64,
     pub enabled_startups: usize,
@@ -157,7 +159,6 @@ pub fn generate_localized_health_report(
         &sys,
         recommended_bytes,
         outdated_drivers_count,
-        task_status.orphaned_installer_count,
         enabled_startups,
         auto_services,
         language,
@@ -254,15 +255,15 @@ pub fn generate_localized_health_report(
         fmt_bytes(outdated_drivers_bytes)
     )
     .unwrap();
+    let summary = task_status.installer_cache.summary();
+    let installer_summary = language.text(&summary.zh, &summary.en);
     writeln!(
         md,
-        "- **{}**: {} ({})\n",
+        "- **{}**: {installer_summary}\n",
         label(
-            "孤立 Windows Installer 缓存",
-            "Orphaned Windows Installer cache"
-        ),
-        task_status.orphaned_installer_count,
-        fmt_bytes(task_status.orphaned_installer_bytes)
+            "Windows Installer 缓存（只读）",
+            "Windows Installer cache (read-only)"
+        )
     )
     .unwrap();
     let scan_note = label(
@@ -358,8 +359,7 @@ pub fn generate_localized_health_report(
         scan_note,
         outdated_drivers_count,
         outdated_drivers_bytes,
-        task_status.orphaned_installer_count,
-        task_status.orphaned_installer_bytes,
+        installer_summary,
         enabled_startups,
         startups.len(),
         auto_services,
@@ -385,6 +385,7 @@ pub fn generate_localized_health_report(
         recommended_bytes,
         outdated_drivers_count,
         outdated_drivers_bytes,
+        installer_cache: task_status.installer_cache,
         orphaned_installer_count: task_status.orphaned_installer_count,
         orphaned_installer_bytes: task_status.orphaned_installer_bytes,
         enabled_startups,
@@ -402,7 +403,6 @@ fn compute_health_score(
     sys: &SystemInfo,
     recommended_bytes: u64,
     outdated_drivers_count: usize,
-    orphaned_installer_count: usize,
     enabled_startups: usize,
     auto_services: usize,
     language: ReportLanguage,
@@ -457,14 +457,6 @@ fn compute_health_score(
         score -= 3;
     }
 
-    if orphaned_installer_count > 5 {
-        score -= 5;
-        notes.push(if english {
-            format!("Found {orphaned_installer_count} orphaned Windows Installer packages.")
-        } else {
-            format!("发现 {orphaned_installer_count} 个无主 Windows Installer 安装包缓存。")
-        });
-    }
     if enabled_startups > 12 {
         score -= 7;
         notes.push(if english {
@@ -507,8 +499,7 @@ fn render_html_report(
     scan_note: &str,
     outdated_drivers_count: usize,
     outdated_drivers_bytes: u64,
-    orphaned_installer_count: usize,
-    orphaned_installer_bytes: u64,
+    installer_summary: &str,
     enabled_startups: usize,
     total_startups: usize,
     auto_services: usize,
@@ -586,10 +577,10 @@ fn render_html_report(
       <div class="metric"><div class="label">{scan_label}</div><div class="val">{reclaimable}</div></div>
       <div class="metric"><div class="label">{recommended_label}</div><div class="val">{recommended}</div></div>
       <div class="metric"><div class="label">{drivers_label}</div><div class="val">{outdated_drv} ({outdated_drv_bytes})</div></div>
-      <div class="metric"><div class="label">{installer_label}</div><div class="val">{orphan_msi} ({orphan_msi_bytes})</div></div>
       <div class="metric"><div class="label">{startup_label}</div><div class="val">{st_on}/{st_tot} · {sv_on}/{sv_tot} · {tk_on}/{tk_tot}</div></div>
       <div class="metric"><div class="label">{apps_label}</div><div class="val">{apps} · {compact}</div></div>
     </div>
+    <p><strong>{installer_label}</strong> · {installer_summary}</p>
     <p>{scan_note}</p>
   </div>
 
@@ -623,7 +614,10 @@ fn render_html_report(
             "Recommended subset (L3, excluding system tasks)"
         ),
         drivers_label = label("过期重复驱动包", "Superseded driver packages"),
-        installer_label = label("孤立 Installer 缓存", "Orphaned Installer cache"),
+        installer_label = label(
+            "Windows Installer 缓存（只读）",
+            "Windows Installer cache (read-only)"
+        ),
         startup_label = label(
             "开机自启 / 后台服务 / 任务",
             "Startup items / services / tasks"
@@ -654,8 +648,7 @@ fn render_html_report(
         recommended = fmt_bytes(recommended_bytes),
         outdated_drv = outdated_drivers_count,
         outdated_drv_bytes = fmt_bytes(outdated_drivers_bytes),
-        orphan_msi = orphaned_installer_count,
-        orphan_msi_bytes = fmt_bytes(orphaned_installer_bytes),
+        installer_summary = escape_html(installer_summary),
         st_on = enabled_startups,
         st_tot = total_startups,
         sv_on = auto_services,
@@ -748,6 +741,8 @@ mod tests {
         assert_eq!(report.reclaimable_bytes, 42);
         assert_eq!(report.recommended_bytes, 0);
         for output in [&report.markdown, &report.html] {
+            assert!(output.contains("Windows Installer 缓存（只读）"));
+            assert!(!output.contains("孤立"));
             assert!(output.contains("全部候选（跨盘去重）"));
             assert!(output.contains("其中推荐项（L3，排除系统任务）"));
             assert!(output.contains("移入回收站的文件仍占用空间"));
@@ -765,6 +760,8 @@ mod tests {
         assert_eq!(english.reclaimable_bytes, report.reclaimable_bytes);
         assert_eq!(english.recommended_bytes, report.recommended_bytes);
         for output in [&english.markdown, &english.html] {
+            assert!(output.contains("Windows Installer cache (read-only)"));
+            assert!(!output.contains("Orphaned"));
             assert!(output.contains("All candidates across drives"));
             assert!(output.contains("Recommended subset (L3, excluding system tasks)"));
             assert!(output.contains("Files in the Recycle Bin still take up space"));

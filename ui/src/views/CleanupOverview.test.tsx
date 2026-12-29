@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import type { CleanupExecutionReport, CleanupRuleEntry, RuleCleanOutcome } from '../api';
 import { CleanupDetails } from './CleanupDetails';
 import { CleanupOverview } from './CleanupOverview';
+import { InstallerCacheDetails } from './InstallerCacheDetails';
 
 function entry(id: string, level: number, bytes: number, system = false): CleanupRuleEntry {
   const text = { zh: id, en: id };
@@ -35,6 +36,39 @@ it('keeps manual scopes free of selection presets and stale candidate sizes', ()
     expect(html).toContain('Scan this scope');
     expect(html).toContain('7 days');
   }
+});
+
+it('distinguishes read-only inventories from cleanup presets and runnable system tasks', () => {
+  const entries = [entry('a', 3, 1), entry('clean-016', 3, 771), entry('clean-060', 0, 0, true)];
+  const html = renderToStaticMarkup(<CleanupOverview entries={entries} summary={{ cleanable_bytes: 1, overlaps: [] }}
+    selected={entries.slice(0, 1)} scope="all" lang="zh" recommendedBytes={1} visible busy={false} onPreset={vi.fn()} />);
+  expect(html).toContain('Windows Installer 缓存仅供查看');
+  expect(html).toContain('1 / 1 条规则命中');
+  expect(html).not.toContain('项系统任务');
+  expect(html).not.toContain('772 B');
+});
+
+const installerCache = {
+  package_count: 10, package_bytes: 750, registry_complete: true, directory_complete: true,
+  unmatched_count: 3, unmatched_bytes: 120,
+};
+
+it('displays unmatched Installer files without suggesting they can be removed', () => {
+  const html = renderToStaticMarkup(<InstallerCacheDetails lang="zh" cache={installerCache} />);
+  expect(html).toContain('只读');
+  expect(html).toContain('10 个 · 750 B');
+  expect(html).toContain('未匹配到注册表引用');
+  expect(html).toContain('3 个 · 120 B');
+  expect(html).toContain('也会保留');
+});
+
+it.each(['registry_complete', 'directory_complete'])('hides unmatched counts when %s is false', (field) => {
+  const cache = { ...installerCache, [field]: false };
+  const html = renderToStaticMarkup(<InstallerCacheDetails lang="en" cache={cache} />);
+  expect(html).toContain('Read-only');
+  expect(html).toContain('Incomplete');
+  expect(html).toContain('10 files · 750 B');
+  expect(html).not.toContain('120 B');
 });
 
 it('reviews irreversible actions before lower-risk rows without modifying the source report', () => {

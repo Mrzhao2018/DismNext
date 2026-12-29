@@ -1,3 +1,4 @@
+use crate::admin_startup::{Stage, STARTUP_TIMEOUT};
 use crate::webview_tickets::WebViewTickets;
 use anyhow::{anyhow, ensure, Context, Result};
 use std::cell::RefCell;
@@ -13,7 +14,6 @@ use std::sync::{mpsc, Arc};
 mod admin_profile;
 use admin_profile::AdminProfile;
 use std::thread::JoinHandle;
-use std::time::Duration;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
@@ -58,7 +58,7 @@ pub(crate) struct AdminDesktop {
 impl AdminDesktop {
     pub(crate) fn new() -> Result<Self> {
         let runtime = machine_runtime()?;
-        let profile = Arc::new(AdminProfile::new()?);
+        let profile = Arc::new(AdminProfile::new().context(Stage::Profile)?);
 
         // Clear inherited debugger and runtime options for older Runtime builds.
         // Supply the profile and runtime through the native API.
@@ -111,9 +111,7 @@ impl AdminDesktop {
                     let _ = ready.try_send(Err(error));
                 }
             })?;
-        let handle = receiver
-            .recv_timeout(Duration::from_secs(30))
-            .context("The administrator window stopped during startup")??;
+        let handle = receiver.recv_timeout(STARTUP_TIMEOUT)??;
         self.window = Some((handle, thread));
         Ok(())
     }
@@ -150,9 +148,10 @@ fn known_folder(id: &GUID) -> Result<PathBuf> {
 
 pub(crate) fn machine_runtime() -> Result<PathBuf> {
     trusted_runtime(
-        &known_folder(&FOLDERID_ProgramFiles)?,
-        &known_folder(&FOLDERID_ProgramFilesX86)?,
+        &known_folder(&FOLDERID_ProgramFiles).context(Stage::Runtime)?,
+        &known_folder(&FOLDERID_ProgramFilesX86).context(Stage::Runtime)?,
     )
+    .context(Stage::Runtime)
 }
 
 fn check_directory(path: &Path) -> Result<()> {
@@ -345,6 +344,15 @@ fn attach_request_tickets(
     Ok(())
 }
 
+fn verify_profile(actual: &Path, expected: &Path) -> Result<()> {
+    ensure!(
+        actual.canonicalize().context(Stage::Profile)?
+            == expected.canonicalize().context(Stage::Profile)?,
+        Stage::Profile
+    );
+    Ok(())
+}
+
 fn initialize_webview(
     window: HWND,
     origin: &str,
@@ -372,20 +380,18 @@ fn initialize_webview(
             let _ = sender.send(env);
             Ok(())
         }),
-    )?;
-    let env = receiver
-        .recv()?
-        .context("WebView2 did not create an environment")?;
+    )
+    .context(Stage::Environment)?;
+    let env = receiver.recv()?.context(Stage::Environment)?;
     let mut effective = PWSTR::null();
     unsafe {
-        env.cast::<ICoreWebView2Environment7>()?
-            .UserDataFolder(&mut effective)?
+        env.cast::<ICoreWebView2Environment7>()
+            .context(Stage::Environment)?
+            .UserDataFolder(&mut effective)
+            .context(Stage::Profile)?
     };
     let actual = PathBuf::from(CoTaskMemPWSTR::from(effective).to_string());
-    ensure!(
-        actual.canonicalize()? == profile.canonicalize()?,
-        "WebView2 did not use the protected profile"
-    );
+    verify_profile(&actual, profile)?;
     let (sender, receiver) = mpsc::sync_channel(1);
     CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| unsafe {
@@ -397,13 +403,12 @@ fn initialize_webview(
             let _ = sender.send(controller);
             Ok(())
         }),
-    )?;
-    let controller = receiver
-        .recv()?
-        .context("WebView2 did not create a controller")?;
+    )
+    .context(Stage::Environment)?;
+    let controller = receiver.recv()?.context(Stage::Environment)?;
     let view = unsafe { controller.CoreWebView2()? };
-    verify_browser_process(&view, runtime)?;
-    attach_request_tickets(&view, origin, tickets)?;
+    verify_browser_process(&view, runtime).context(Stage::BrowserIdentity)?;
+    attach_request_tickets(&view, origin, tickets).context(Stage::RequestProtection)?;
     let url = format!("{origin}/");
     let allowed = url.clone();
     unsafe {
@@ -548,6 +553,19 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn unexpected_or_missing_profile_is_rejected_before_browser_creation() {
+        let expected = Path::new(env!("CARGO_MANIFEST_DIR"));
+        verify_profile(expected, expected).unwrap();
+        let missing = expected.join("DismNext-missing-profile-fixture");
+        for actual in [expected.parent().unwrap(), &missing] {
+            let err = verify_profile(actual, expected).unwrap_err();
+            assert!(matches!(err.downcast_ref(), Some(Stage::Profile)));
+            assert!(!err.to_string().contains("missing-profile-fixture"));
+        }
+    }
 
     fn verify_probe(server: &tiny_http::Server, tickets: &WebViewTickets) {
         let deadline = std::time::Instant::now() + Duration::from_secs(15);

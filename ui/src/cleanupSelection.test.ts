@@ -65,6 +65,25 @@ describe('scoped cleanup', () => {
   const rules = [tool, ordinary, cache, installer].map((rule) => ({ rule }));
 
   it.each([
+    ['clean-016', null], ['clean-060', null],
+    ['legacy', 'BuiltinInstallerCleanup'], ['baseline', 'BuiltinInstallerBaseline'],
+  ] as const)('keeps Installer inventory %s out of old selections, presets and manual scopes', (id, proc) => {
+    // Even a stale catalog entry marked L3 and carrying candidates is read-only.
+    const rule = { ...ordinary, source: 'app-installer', id, system_task_proc: proc, cleanable_bytes: 999 };
+    const entry = { rule, scanned: true };
+    const ids = new Set([rule.id]);
+    expect(scopeForRule(rule)).toBe('all');
+    expect(scopeSelection('all', [entry], null, {})).toEqual(new Set());
+    expect(canSelectRule({ ...entry, scanned: false }, 'all', null)).toBe(false);
+    for (const scope of ['all', 'developer', 'apps'] as const) {
+      expect(canSelectRule(entry, scope, summary)).toBe(false);
+      expect(scopeSelection(scope, [entry], summary, { [scope]: { ids, summary } })).toEqual(new Set());
+    }
+    expect(calculateRecommendedBytes([entry], summary)).toBe(0);
+    expect(calculateSelectedBytes([entry, entries[0]], summary)).toBe(100);
+  });
+
+  it.each([
     ['developer', tool, 'apps'], ['apps', cache, 'developer'], ['apps', installer, 'developer'],
   ] as const)('requires a matching %s source, completed scan and a hit', (scope, rule, other) => {
     const entry = { rule, scanned: true };
@@ -126,6 +145,19 @@ describe('cleanup review lifecycle', () => {
     expect(await guard.request(['dev', 'other'], async () => review('missing', ['dev']))).toBeNull();
     expect(discard.mock.calls).toEqual([['mixed'], ['missing']]);
     expect(guard.consume('mixed')).toBe(false);
+  });
+
+  it('blocks a mixed Installer batch before sending a review and revokes prior consent', async () => {
+    const discard = vi.fn();
+    const guard = createCleanupReviewGuard(discard);
+    const submit = vi.fn(async (ids: string[]) => review('plan', ids));
+    await guard.request(['ordinary'], submit);
+    for (const id of ['clean-016', 'clean-060']) {
+      expect(await guard.request(['ordinary', id], submit)).toBeNull();
+    }
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(discard).toHaveBeenCalledWith('plan');
+    expect(guard.consume('plan')).toBe(false);
   });
 
   it('revokes a prepared plan on navigation and consumes the next one exactly once', async () => {

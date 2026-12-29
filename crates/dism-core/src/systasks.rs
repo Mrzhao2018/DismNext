@@ -2,17 +2,16 @@ use crate::maintenance::{run_system_command, MaintenanceProgress};
 use crate::ttl_cache::TtlCache;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::fs;
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
-use winreg::enums::{HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
 use winreg::RegKey;
 
 const COMPACT_OS_KEY: &str = r"SYSTEM\Setup";
-const INSTALLER_USERDATA_KEY: &str =
-    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData";
+
+mod installer;
+pub use installer::InstallerCacheStatus;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -32,6 +31,9 @@ pub struct SystemTaskStatus {
     pub compact_os_raw_output: String,
     pub outdated_drivers_count: usize,
     pub outdated_drivers_bytes: u64,
+    #[serde(default)]
+    pub installer_cache: InstallerCacheStatus,
+    // Legacy clients can only represent confirmed orphans. We never claim one.
     pub orphaned_installer_count: usize,
     pub orphaned_installer_bytes: u64,
 }
@@ -108,11 +110,11 @@ pub(crate) fn decode_utf16le(bytes: &[u8]) -> String {
 }
 
 static COMPACT_OS_CACHE: TtlCache<(bool, String)> = TtlCache::new(Duration::from_secs(30));
-static ORPHAN_INST_CACHE: TtlCache<Vec<(PathBuf, u64)>> = TtlCache::new(Duration::from_secs(30));
+static INSTALLER_CACHE: TtlCache<InstallerCacheStatus> = TtlCache::new(Duration::from_secs(30));
 
 pub fn invalidate_systasks_cache() {
     COMPACT_OS_CACHE.invalidate();
-    ORPHAN_INST_CACHE.invalidate();
+    INSTALLER_CACHE.invalidate();
 }
 
 /// Reads the Windows CompactOS state (cached for 30 seconds).
@@ -169,194 +171,17 @@ fn query_compact_os_uncached() -> (bool, String) {
     (false, "Unable to query CompactOS state".into())
 }
 
-/// Finds orphaned `.msi` and `.msp` packages inside `%SystemRoot%\Installer` (cached 30s)
-/// that have zero references across Installer registry databases.
+/// Windows Installer cache files cannot be classified as disposable.
+#[deprecated(note = "Use installer_cache_status() for read-only inventory")]
 pub fn find_orphaned_installer_files() -> Vec<(PathBuf, u64)> {
-    ORPHAN_INST_CACHE.get_or_load(compute_orphaned_installer_files_uncached)
+    Vec::new()
 }
 
-pub(crate) fn compute_orphaned_installer_files_uncached() -> Vec<(PathBuf, u64)> {
-    let referenced = collect_referenced_installer_packages();
-    // Safety guard: never classify Installer files as orphaned if registry DB could not be read reliably
-    if referenced.len() < 10 {
-        return Vec::new();
-    }
-
-    let installer_dir = crate::win_util::windows_dir_or_default().join("Installer");
-    let Ok(rd) = fs::read_dir(&installer_dir) else {
-        return Vec::new();
-    };
-
-    let mut orphans = Vec::new();
-    for entry in rd.flatten() {
-        let p = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if !ext.eq_ignore_ascii_case("msi") && !ext.eq_ignore_ascii_case("msp") {
-            continue;
-        }
-        let full_norm = normalize_installer_ref(&p.to_string_lossy());
-        let file_norm = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-
-        if !referenced.contains(&full_norm) && !referenced.contains(&file_norm) {
-            orphans.push((p, meta.len()));
-        }
-    }
-    orphans.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    orphans
+/// Cached for 30 seconds. This inventory never exposes cleanup targets.
+pub fn installer_cache_status() -> InstallerCacheStatus {
+    INSTALLER_CACHE.get_or_load(installer::measure)
 }
 
-fn collect_referenced_installer_packages() -> HashSet<String> {
-    let mut set = HashSet::new();
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let Ok(ud_root) = hklm.open_subkey_with_flags(INSTALLER_USERDATA_KEY, KEY_READ) else {
-        return set;
-    };
-
-    for sid in ud_root.enum_keys().flatten() {
-        let Ok(sid_key) = ud_root.open_subkey_with_flags(&sid, KEY_READ) else {
-            continue;
-        };
-
-        if let Ok(products) = sid_key.open_subkey_with_flags("Products", KEY_READ) {
-            for prod_guid in products.enum_keys().flatten() {
-                let Ok(prod_key) = products.open_subkey_with_flags(&prod_guid, KEY_READ) else {
-                    continue;
-                };
-                if let Ok(props) = prod_key.open_subkey_with_flags("InstallProperties", KEY_READ) {
-                    record_local_package(&props, &mut set);
-                }
-                if let Ok(prod_patches) = prod_key.open_subkey_with_flags("Patches", KEY_READ) {
-                    for patch_guid in prod_patches.enum_keys().flatten() {
-                        if let Ok(pk) = prod_patches.open_subkey_with_flags(&patch_guid, KEY_READ) {
-                            record_local_package(&pk, &mut set);
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Ok(patches) = sid_key.open_subkey_with_flags("Patches", KEY_READ) {
-            for patch_guid in patches.enum_keys().flatten() {
-                if let Ok(pk) = patches.open_subkey_with_flags(&patch_guid, KEY_READ) {
-                    record_local_package(&pk, &mut set);
-                    if let Ok(props) = pk.open_subkey_with_flags("InstallProperties", KEY_READ) {
-                        record_local_package(&props, &mut set);
-                    }
-                }
-            }
-        }
-    }
-
-    // Also include Classes\Installer, HKEY_USERS Installer, and Uninstall references as extra safelists
-    for cls_sub in [
-        r"SOFTWARE\Classes\Installer\Products",
-        r"SOFTWARE\Classes\Installer\Patches",
-    ] {
-        collect_sourcelist_refs(&hklm, cls_sub, KEY_READ, &mut set);
-    }
-
-    let hku = RegKey::predef(HKEY_USERS);
-    for sid in hku.enum_keys().flatten() {
-        for sub in [
-            format!(r"{}\Software\Microsoft\Installer\Products", sid),
-            format!(r"{}\Software\Microsoft\Installer\Patches", sid),
-        ] {
-            collect_sourcelist_refs(&hku, &sub, KEY_READ, &mut set);
-        }
-    }
-
-    for sam in [KEY_READ | KEY_WOW64_64KEY, KEY_READ | KEY_WOW64_32KEY] {
-        if let Ok(uninst) =
-            hklm.open_subkey_with_flags(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", sam)
-        {
-            for app_key in uninst.enum_keys().flatten() {
-                if let Ok(ak) = uninst.open_subkey_with_flags(&app_key, sam) {
-                    for val_name in ["UninstallString", "ModifyPath", "InstallSource"] {
-                        if let Ok(raw) = ak.get_value::<String, _>(val_name) {
-                            record_ms_tokens(&raw, &mut set);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    set
-}
-
-fn collect_sourcelist_refs(root: &RegKey, subkey: &str, sam: u32, set: &mut HashSet<String>) {
-    let Ok(parent) = root.open_subkey_with_flags(subkey, sam) else {
-        return;
-    };
-    for guid in parent.enum_keys().flatten() {
-        let Ok(sk) = parent.open_subkey_with_flags(&guid, sam) else {
-            continue;
-        };
-        if let Ok(src) = sk.open_subkey_with_flags("SourceList", sam) {
-            if let Ok(pkg_name) = src.get_value::<String, _>("PackageName") {
-                record_ms_tokens(&pkg_name, set);
-            }
-            if let Ok(net) = src.open_subkey_with_flags("Net", sam) {
-                for (_, rv) in net.enum_values().flatten() {
-                    let s = crate::evaluator::reg_value_to_string(&rv);
-                    record_ms_tokens(&s, set);
-                }
-            }
-        }
-    }
-}
-
-fn record_ms_tokens(raw: &str, set: &mut HashSet<String>) {
-    let norm = normalize_installer_ref(raw);
-    if norm.is_empty() {
-        return;
-    }
-    for part in norm.split(['"', ';', ',']) {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(fname) = Path::new(trimmed).file_name().and_then(|s| s.to_str()) {
-            let lower = fname.to_ascii_lowercase();
-            if lower.ends_with(".msi") || lower.ends_with(".msp") {
-                set.insert(lower);
-            }
-        }
-        if trimmed.ends_with(".msi") || trimmed.ends_with(".msp") {
-            set.insert(trimmed.to_string());
-        }
-    }
-}
-
-fn record_local_package(key: &RegKey, set: &mut HashSet<String>) {
-    if let Ok(val) = key.get_value::<String, _>("LocalPackage") {
-        let norm = normalize_installer_ref(&val);
-        if !norm.is_empty() {
-            if let Some(fname) = Path::new(&norm).file_name().and_then(|s| s.to_str()) {
-                set.insert(fname.to_ascii_lowercase());
-            }
-            set.insert(norm);
-        }
-    }
-}
-
-fn normalize_installer_ref(s: &str) -> String {
-    s.trim().replace('/', "\\").to_ascii_lowercase()
-}
-
-/// Aggregates live status for CompactOS, outdated duplicate drivers, and orphaned Installer packages.
 pub fn get_system_task_status() -> SystemTaskStatus {
     let (compact_os_enabled, compact_os_raw_output) = query_compact_os();
     let drivers = crate::drivers::list_drivers();
@@ -364,17 +189,14 @@ pub fn get_system_task_status() -> SystemTaskStatus {
     let outdated_drivers_count = outdated.len();
     let outdated_drivers_bytes: u64 = outdated.iter().map(|d| d.size_bytes).sum();
 
-    let orphans = find_orphaned_installer_files();
-    let orphaned_installer_count = orphans.len();
-    let orphaned_installer_bytes: u64 = orphans.iter().map(|(_, sz)| *sz).sum();
-
     SystemTaskStatus {
         compact_os_enabled,
         compact_os_raw_output,
         outdated_drivers_count,
         outdated_drivers_bytes,
-        orphaned_installer_count,
-        orphaned_installer_bytes,
+        installer_cache: installer_cache_status(),
+        orphaned_installer_count: 0,
+        orphaned_installer_bytes: 0,
     }
 }
 
@@ -502,15 +324,18 @@ mod tests {
     }
 
     #[test]
-    fn test_query_compact_os_and_orphaned_installer_scan() {
+    fn test_query_compact_os_and_installer_scan() {
         let (_enabled, raw) = query_compact_os();
         assert!(!raw.is_empty());
 
-        let referenced = collect_referenced_installer_packages();
-        assert!(
-            referenced.len() >= 10,
-            "Expected referenced MSI/MSP packages in Installer\\UserData"
+        let status = installer_cache_status();
+        assert_eq!(
+            status.unmatched_count.is_some(),
+            status.directory_complete && status.registry_complete
         );
-        let _orphans = find_orphaned_installer_files();
+        assert_eq!(
+            status.unmatched_count.is_some(),
+            status.unmatched_bytes.is_some()
+        );
     }
 }

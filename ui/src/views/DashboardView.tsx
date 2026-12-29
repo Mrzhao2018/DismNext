@@ -20,6 +20,7 @@ import {
   SettingsRegular, ToolboxRegular,
 } from '@fluentui/react-icons';
 import { DriveIllustration } from './DriveIllustration';
+import { InstallerCacheDetails } from './InstallerCacheDetails';
 import './overview.css';
 import {
   AppxPackageInfo,
@@ -320,13 +321,7 @@ export const DashboardView: React.FC<Props> = ({
                   <span>{zh ? '第三方驱动总占用' : 'All third-party drivers'}</span>
                   <strong>{driverPayload ? formatBytes(driverPayload.total_bytes) : '—'}</strong>
                 </div>
-                <div className="dn-setting">
-                  <span>{zh ? '可能未被引用的安装缓存' : 'Potentially unused installer files'}</span>
-                  <strong>{sysTaskStatus ? sysTaskStatus.orphaned_installer_count + (zh ? ' 个 · ' : ' files · ') + formatBytes(sysTaskStatus.orphaned_installer_bytes) : '—'}</strong>
-                </div>
-                <Text size={200} style={{ color: tokens.colorNeutralForeground2 }}>{zh
-                  ? '安装缓存可能用于修复或卸载软件，建议保留。'
-                  : 'Keep installer files for future repairs and uninstalls.'}</Text>
+                <InstallerCacheDetails lang={lang} cache={sysTaskStatus?.installer_cache} />
                 <div className="dn-setting"><span>CompactOS</span>
                   <strong>{!sysTaskStatus ? '—' : sysTaskStatus.compact_os_enabled ? (zh ? '已开启' : 'On') : (zh ? '未开启' : 'Off')}</strong>
                 </div>

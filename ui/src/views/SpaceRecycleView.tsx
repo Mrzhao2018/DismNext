@@ -1,6 +1,6 @@
 import {
   calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, type CleanupSelections,
-  isRecommendedRule, measureSystemDiskChange, scopeForRule, scopeSelection,
+  isCleanupRule, isReadOnlyRule, isRecommendedRule, measureSystemDiskChange, scopeForRule, scopeSelection,
 } from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
 import { CleanupOverview } from './CleanupOverview';
@@ -266,7 +266,7 @@ const CleanupWorkspace: React.FC<Props & {
   }, [entries, lang]);
 
   const matches = useMemo(() => entries.filter((entry) =>
-    entry.scanned && entry.rule.cleanable_count > 0 && !entry.rule.is_system_task), [entries]);
+    entry.scanned && entry.rule.cleanable_count > 0 && isCleanupRule(entry.rule)), [entries]);
   const selectedEntries = useMemo(
     () => entries.filter((e) => selectedIds.has(e.rule.id) && canSelectRule(e, scope, summary)),
     [entries, selectedIds, scope, summary]
@@ -306,6 +306,7 @@ const CleanupWorkspace: React.FC<Props & {
   const cautionCount = selectedEntries.filter((e) => e.rule.level === 1).length;
   const highRiskCount = selectedEntries.filter((e) => e.rule.level === 0).length;
   const activeRule = entries.find((e) => e.rule.id === activeId);
+  const readOnly = activeEntry && isReadOnlyRule(activeEntry);
   const activeSelected = activeRule && selectedEntries.includes(activeRule);
   const hiddenSelection = selectedEntries.filter((e) => !filtered.includes(e)).length;
   const deltaLabel = change
@@ -360,7 +361,7 @@ const CleanupWorkspace: React.FC<Props & {
     const next = new Set<string>();
     if (!manual && mode !== 'none') {
       entries.forEach((e) => {
-        if (e.rule.is_system_task) return;
+        if (!isCleanupRule(e.rule)) return;
         if (mode === 'recommended' && isRecommendedRule(e.rule)) next.add(e.rule.id);
         if (mode === 'standard' && e.rule.level >= 2) next.add(e.rule.id);
       });
@@ -374,6 +375,7 @@ const CleanupWorkspace: React.FC<Props & {
     setPreviewItem(null);
     setPreviewLoading(false);
     setActiveId(entry.rule.id);
+    if (entry.scanned && isReadOnlyRule(entry.rule) && entry.rule.system_task_hint) return;
     // Allow a read-only preview from Space changes before a scoped scan.
     // A single preview never enables the manual checkboxes.
     if (manual ? !summary : !entry.scanned || entry.rule.preview_files.length === 0) {
@@ -592,7 +594,11 @@ const CleanupWorkspace: React.FC<Props & {
     }
   };
 
-  const levelBadge = (lv: number) => {
+  const ruleBadge = (rule: CleanupScanResult) => {
+    if (isReadOnlyRule(rule)) return (
+      <Badge size="small" appearance="tint" color="informative">{zh ? '只读' : 'Read-only'}</Badge>
+    );
+    const lv = rule.level;
     if (lv === 3)
       return (
         <Badge size="small" appearance="tint" color="success">
@@ -728,6 +734,7 @@ const CleanupWorkspace: React.FC<Props & {
             )}
             {filtered.map((entry) => {
               const r = entry.rule;
+              const inventoryOnly = isReadOnlyRule(r);
               const selectable = canSelectRule(entry, scope, summary);
               const active = activeId === r.id;
               const measured = entry.scanned && !pending;
@@ -736,28 +743,31 @@ const CleanupWorkspace: React.FC<Props & {
               return (
                 <div key={r.id} ref={r.id === requestedRule ? requestedRow : undefined}
                   className={mergeClasses(styles.row, active && styles.rowActive)}>
-                  <Checkbox aria-label={name} disabled={busy || !selectable}
-                    checked={selectable && selectedIds.has(r.id)} onChange={() => toggleSelect(r.id)} />
+                  {inventoryOnly
+                    ? <ShieldLock16Regular aria-hidden style={{ margin: 8, color: tokens.colorNeutralForeground2 }} />
+                    : <Checkbox aria-label={name} disabled={busy || !selectable}
+                        checked={selectable && selectedIds.has(r.id)} onChange={() => toggleSelect(r.id)} />}
                   <button type="button" className={styles.rowButton} aria-pressed={active} title={name}
                     onClick={() => void handleSelectRow(entry)}>
                     <span className={styles.rowBody}>
                       <Text weight="semibold" truncate wrap={false}>{name}</Text>
                       <span className={styles.rowInfo}>
-                        {levelBadge(r.level)}
+                        {ruleBadge(r)}
                         {r.source === 'custom' && <Badge size="small" appearance="outline" color="informative">
                           {zh ? '自定义' : 'Custom'}
                         </Badge>}
                         <Text size={200} truncate wrap={false}>
-                          {r.is_system_task ? (zh ? '系统任务' : 'System task')
+                          {inventoryOnly ? (zh ? '保留安装缓存' : 'Installer cache kept')
+                            : r.is_system_task ? (zh ? '系统任务' : 'System task')
                             : measured ? (zh ? r.cleanable_count.toLocaleString() + ' 个文件'
                               : r.cleanable_count.toLocaleString() + (r.cleanable_count === 1 ? ' file' : ' files'))
                             : pickText(r.group, lang)}
-                          {measured && skipped > 0 && (zh ? ' · 跳过 ' + skipped : ' · Skipped ' + skipped)}
+                          {!inventoryOnly && measured && skipped > 0 && (zh ? ' · 跳过 ' + skipped : ' · Skipped ' + skipped)}
                         </Text>
                       </span>
                     </span>
                     <span className={styles.rowEnd}>
-                      {measured && <Text weight="semibold" className={r.cleanable_bytes ? styles.accented : styles.faint}>
+                      {!inventoryOnly && measured && <Text weight="semibold" className={r.cleanable_bytes ? styles.accented : styles.faint}>
                         {formatBytes(r.cleanable_bytes)}
                       </Text>}
                       <ChevronRight16Regular />
@@ -779,8 +789,8 @@ const CleanupWorkspace: React.FC<Props & {
               <Text size={200} className={styles.faint}>{activeEntry.id}</Text>
               {activeEntry.source === 'win11-modern' && <Badge size="small" appearance="outline">Win11</Badge>}
               {activeEntry.source === 'custom' && <Badge size="small" appearance="outline">{zh ? '自定义' : 'Custom'}</Badge>}
-              <span style={{ marginLeft: 'auto' }}>{levelBadge(activeEntry.level)}</span>
-              {activeRule && canSelectRule(activeRule, scope, summary) && (
+              <span style={{ marginLeft: 'auto' }}>{ruleBadge(activeEntry)}</span>
+              {!readOnly && activeRule && canSelectRule(activeRule, scope, summary) && (
                 <Button size="small" disabled={busy} aria-pressed={activeSelected}
                   onClick={() => toggleSelect(activeEntry.id)}>
                   {activeSelected ? (zh ? '取消勾选' : 'Deselect') : (zh ? '勾选此项' : 'Select rule')}
@@ -835,7 +845,7 @@ const CleanupWorkspace: React.FC<Props & {
                 </MessageBar>
               )}
 
-              {!manual && activeEntry.system_task_proc && (
+              {!readOnly && !manual && activeEntry.system_task_proc && (
                 <div>
                   <div className={styles.line}>
                     {activeEntry.system_task_proc === 'BuiltinComponentCleanup' && (
@@ -896,7 +906,9 @@ const CleanupWorkspace: React.FC<Props & {
                 </div>
               )}
 
-              {pending && !previewItem && !previewLoading ? (
+              {readOnly ? (
+                previewLoading && <Spinner label={zh ? '正在读取安装缓存…' : 'Reading installer cache…'} />
+              ) : pending && !previewItem && !previewLoading ? (
                 <Text size={200} className={styles.faint}>
                   {zh ? '点击规则可单独预览。扫描当前范围后可手动勾选。' : 'Open a rule to preview it. Scan this tab to enable selection.'}
                 </Text>

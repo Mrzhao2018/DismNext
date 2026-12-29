@@ -1,16 +1,14 @@
 use super::custom_procs::driver_target_label;
 use super::{
-    cleanup_report, diagnose_file, old_enough, plan_cleanup, CleanupAction, CleanupExecutionReport,
-    CleanupPath, CleanupRule, FileStatus, PlannedCleanup, PlannedTarget, RuleCleanOutcome,
-    SystemInfo, TargetKey,
+    cleanup_report, old_enough, plan_cleanup, CleanupAction, CleanupExecutionReport, CleanupPath,
+    CleanupRule, FileStatus, PlannedCleanup, PlannedTarget, RuleCleanOutcome, SystemInfo,
+    TargetKey,
 };
 use crate::drivers::compute_drivers_uncached;
 use crate::file_stamp::{delete_open_target, open_for_verification, single_link, TargetStamp};
-use crate::recycle_bin::{move_batch, RecycleRequest, Verified};
-use crate::systasks::compute_orphaned_installer_files_uncached;
 use crate::win_util::{has_reparse_point_in_ancestors, is_local_drive_path, pin_directory};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -79,32 +77,6 @@ pub struct ReviewedCleanup {
     directories: Vec<(usize, CleanupPath, TargetStamp)>,
     assoc_changed: bool,
 }
-
-#[derive(Debug)]
-struct RecycleIoError {
-    kind: io::ErrorKind,
-    raw_os_error: Option<i32>,
-    message: String,
-}
-
-impl std::fmt::Display for RecycleIoError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for RecycleIoError {}
-
-#[derive(Debug)]
-struct RecycleChangedError;
-
-impl std::fmt::Display for RecycleChangedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Target file changed before recycling")
-    }
-}
-
-impl std::error::Error for RecycleChangedError {}
 
 fn acquire_version_lock(
     path: &CleanupPath,
@@ -191,18 +163,6 @@ impl ReviewedCleanup {
 
     pub(super) fn execute(mut self) -> CleanupExecutionReport {
         // Recheck eligibility for dynamic system rules; new matches are never added to the plan.
-        let installer_targets: HashSet<_> = if self
-            .files
-            .iter()
-            .any(|(target, _)| matches!(target.action, CleanupAction::Recycle))
-        {
-            compute_orphaned_installer_files_uncached()
-                .into_iter()
-                .map(|(path, _)| TargetKey::file(&path))
-                .collect()
-        } else {
-            HashSet::new()
-        };
         let driver_targets: HashMap<_, _> = if self
             .files
             .iter()
@@ -223,9 +183,6 @@ impl ReviewedCleanup {
         };
 
         let mut version_locks: HashMap<usize, (Arc<VersionGuard>, Option<File>)> = HashMap::new();
-        let mut recycle_targets: Vec<PlannedTarget> = Vec::new();
-        let mut recycle_requests: Vec<RecycleRequest<()>> = Vec::new();
-
         for (target, stamp) in self.files {
             if !acquire_version_lock(&target.target, &mut version_locks) {
                 self.outcomes[target.owner]
@@ -234,58 +191,6 @@ impl ReviewedCleanup {
                     .skipped_changed += 1;
                 continue;
             }
-            if matches!(target.action, CleanupAction::Recycle) {
-                let outcome = &mut self.outcomes[target.owner];
-                let path = &target.target.path;
-                if !installer_targets.contains(&TargetKey::file(path)) {
-                    outcome.review.get_or_insert_default().skipped_changed += 1;
-                    continue;
-                }
-                let (status, _) = diagnose_file(path, &target.path);
-                if status == FileStatus::Locked {
-                    outcome.skipped_locked_files += 1;
-                    continue;
-                }
-                let path_clone = path.clone();
-                let modified_before = target.target.modified_before;
-                let require_single_link = target.target.require_single_link;
-                recycle_requests.push(RecycleRequest {
-                    path: path_clone.clone(),
-                    verify: Box::new(move || {
-                        let to_err = |err: io::Error| {
-                            anyhow::Error::new(RecycleIoError {
-                                kind: err.kind(),
-                                raw_os_error: err.raw_os_error(),
-                                message: err.to_string(),
-                            })
-                        };
-                        let file = open_for_verification(
-                            &path_clone,
-                            false,
-                            FILE_READ_DATA,
-                            FILE_SHARE_READ | FILE_SHARE_DELETE,
-                        )
-                        .map_err(to_err)?;
-                        let actual = TargetStamp::read(&file, false).map_err(to_err)?;
-                        if actual != stamp || (require_single_link && !single_link(&file)) {
-                            return Err(anyhow::Error::new(RecycleChangedError));
-                        }
-                        if modified_before.is_some() {
-                            let meta = file.metadata().map_err(to_err)?;
-                            if !old_enough(&meta, modified_before) {
-                                return Err(anyhow::Error::new(RecycleChangedError));
-                            }
-                        }
-                        Ok(Verified {
-                            value: (),
-                            hold: Some(file),
-                        })
-                    }),
-                });
-                recycle_targets.push(target);
-                continue;
-            }
-
             let outcome = &mut self.outcomes[target.owner];
             let path = &target.target.path;
             let (access, sharing) = match &target.action {
@@ -335,31 +240,6 @@ impl ReviewedCleanup {
             }
         }
 
-        if !recycle_requests.is_empty() {
-            let results = move_batch(recycle_requests);
-            for (target, result) in recycle_targets.into_iter().zip(results) {
-                let outcome = &mut self.outcomes[target.owner];
-                match result {
-                    Ok(()) => outcome.record_target(&target, Ok((FileStatus::Ready, target.size))),
-                    Err(error) => {
-                        if error.downcast_ref::<RecycleChangedError>().is_some() {
-                            outcome.review.get_or_insert_default().skipped_changed += 1;
-                        } else if let Some(io_err) = error.downcast_ref::<RecycleIoError>() {
-                            record_check_error_parts(
-                                outcome,
-                                &target.target.path,
-                                io_err.kind,
-                                io_err.raw_os_error,
-                                &io_err.message,
-                            );
-                        } else {
-                            outcome.record_target(&target, Err(error));
-                        }
-                    }
-                }
-            }
-        }
-
         self.directories
             .sort_by_key(|(_, dir, _)| Reverse(dir.path.components().count()));
         for (owner, directory, stamp) in self.directories {
@@ -396,6 +276,17 @@ impl ReviewedCleanup {
     }
 }
 
+fn ensure_outside_installer(path: &Path) -> io::Result<()> {
+    // Resolve aliases (including DOS short names) before granting any action.
+    if TargetKey::file(&path.canonicalize()?).in_installer_cache() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Windows Installer cache is read-only",
+        ));
+    }
+    Ok(())
+}
+
 fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Result<TargetStamp> {
     let path = &target.path;
     if !is_local_drive_path(path) || has_reparse_point_in_ancestors(path, false) {
@@ -404,6 +295,7 @@ fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Resu
             "Unsafe cleanup target path",
         ));
     }
+    ensure_outside_installer(path)?;
     let installer_stamp = match &target.version_guard {
         Some(guard) => guard.verified_installer(path)?,
         None => None,
@@ -444,6 +336,7 @@ fn verify_target(
             .parent()
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
         let _parents = pin_directory(parent, false)?;
+        ensure_outside_installer(path)?;
         let file = open_for_verification(path, directory, access, sharing)?;
         let actual = TargetStamp::read(&file, directory)?;
         Ok((file, &actual == expected))
@@ -462,33 +355,17 @@ fn verify_target(
 }
 
 fn record_check_error(outcome: &mut RuleCleanOutcome, path: &Path, error: io::Error) {
-    record_check_error_parts(
-        outcome,
-        path,
-        error.kind(),
-        error.raw_os_error(),
-        &error.to_string(),
-    );
-}
-
-fn record_check_error_parts(
-    outcome: &mut RuleCleanOutcome,
-    path: &Path,
-    kind: io::ErrorKind,
-    raw_os_error: Option<i32>,
-    message: &str,
-) {
-    match kind {
+    match error.kind() {
         io::ErrorKind::NotFound => outcome.review.get_or_insert_default().skipped_missing += 1,
         io::ErrorKind::InvalidData => outcome.review.get_or_insert_default().skipped_changed += 1,
         io::ErrorKind::PermissionDenied => outcome.skipped_protected_files += 1,
         _ if matches!(
-            raw_os_error.map(|code| code as u32),
+            error.raw_os_error().map(|code| code as u32),
             Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
         ) =>
         {
             outcome.skipped_locked_files += 1;
         }
-        _ => outcome.record_error(path.display(), message),
+        _ => outcome.record_error(path.display(), error),
     }
 }

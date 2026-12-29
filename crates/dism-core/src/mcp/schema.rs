@@ -4,7 +4,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "dismnext_system_overview",
-            "description": "Get Windows environment info (OS version, architecture, admin privilege, C: disk free/total space), catalog counts, CompactOS state, outdated driver duplicates, and orphaned Windows Installer file summary.",
+            "description": "Get Windows environment info (OS version, architecture, admin privilege, C: disk free/total space), catalog counts, CompactOS state, outdated driver duplicates, and read-only Windows Installer inventory with scan completeness (unmatched files must be retained).",
             "inputSchema": {
                 "type": "object",
                 "properties": {},

@@ -54,6 +54,8 @@ cargo build --release --workspace --locked
 
 管理员窗口只接受当前 Windows 账户及会话中的系统 WebView2 进程。宿主为页面请求分配短时、单次有效的凭证。执行清理、卸载和修改系统设置等操作时，还需在「DismNext · 管理员操作确认」原生窗口核对目标，默认选择「否」。若旧版启动时提示无法创建 `Program Files` 下的 `EBWebView` 数据目录，请退出旧版，改用 v2.8.1 或更新版本，无需修改系统目录权限。
 
+v2.8.2 起，管理员窗口启动或唤回失败时会按失败阶段提供排查建议。可根据提示检查本地端口、系统级 WebView2 Runtime 或临时数据目录。反馈问题时请附上提示中的错误代码，避免分享包含会话令牌的链接。
+
 ## 能做什么
 
 | 功能 | 你可以用它做什么 |
@@ -75,6 +77,10 @@ cargo build --release --workspace --locked
 首页的候选文件大小和清理页的「全部候选」汇总各盘命中的目标。「推荐项」只统计 L3 非系统任务，健康报告也按这部分大小计算清理相关扣分。「已勾选」按当前选择统计。每组分别去重，不能相加。系统盘占用环只反映磁盘读数。执行后可以对照各盘已处理的文件大小和系统盘可用空间的实测变化。移入回收站的文件仍占用空间，其他程序的读写也会影响实测结果。
 
 通用临时文件规则默认清理至少 7 天未修改的文件，可在规则库中通过 `min_age_days` 调整。回收站、Windows 事件日志、浏览器旧版回滚文件和磁盘检查恢复文件需要手动勾选。
+
+从 v2.8.2 起，Windows Installer 安装缓存和基线缓存（`clean-016`、`clean-060`）只供查看。即使某个 MSI 或 MSP 没有匹配到注册表引用，后续修复、升级或卸载应用时仍可能需要它。未能完整读取目录或注册表时，界面会提示数据不完整。两条规则都不计入清理候选，磁盘分析和查重也会阻止回收系统 Installer 目录中的文件。
+
+清理扫描进度按目标去重。同一文件被多个规则命中时，即使后续规则还需要核实它是否被占用，也只计一次。
 
 DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面顶部显示进度和实时输出。在同一桌面服务进程内刷新或重开窗口，界面会自动接回正在运行的维护任务。连接短暂中断时会重试查询，避免重复启动操作。服务进程退出后无法续接。
 
@@ -278,5 +284,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.8.1
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.8.2
 ```

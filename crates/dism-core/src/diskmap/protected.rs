@@ -12,6 +12,7 @@ pub fn is_protected_recycle_target(target: &Path) -> bool {
             windows.join("System32"),
             windows.join("SysWOW64"),
             windows.join("WinSxS"),
+            windows.join("Installer"),
             windows.join("Servicing"),
             windows.join("INF"),
             windows.join("Fonts"),
@@ -68,4 +69,22 @@ pub fn is_protected_recycle_target(target: &Path) -> bool {
     (raw.len() == 2 && raw.ends_with(':'))
         || protected(target)
         || target.canonicalize().is_ok_and(|path| protected(&path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installer_tree_is_protected_even_outside_cleanup_rules() {
+        let windows = windows_dir_or_default();
+        for path in [
+            "Installer",
+            r"INSTALLER\sample.msi",
+            r"Installer\sub\sample.msp",
+        ] {
+            assert!(is_protected_recycle_target(&windows.join(path)));
+        }
+        assert!(!is_protected_recycle_target(&windows.join("InstallerTest")));
+    }
 }

@@ -3,7 +3,7 @@ import { CheckmarkCircle16Regular, Circle16Regular } from '@fluentui/react-icons
 import {
   formatBytes, type CleanupRuleEntry, type CleanupScanSummary, type CleanupScope, type Lang, type PackageInventory,
 } from '../api';
-import { calculateSelectedBytes, isRecommendedRule } from '../cleanupSelection';
+import { calculateSelectedBytes, isCleanupRule, isReadOnlyRule, isRecommendedRule } from '../cleanupSelection';
 import { PackageInventoryButton } from './PackageInventoryButton';
 
 interface Props {
@@ -50,9 +50,10 @@ export function CleanupOverview({
   const styles = useStyles();
   const zh = lang === 'zh';
   const manual = scope !== 'all';
-  const regular = entries.filter(({ rule }) => !rule.is_system_task);
+  const regular = entries.filter(({ rule }) => isCleanupRule(rule));
   const matches = regular.filter(({ rule }) => rule.cleanable_count > 0);
-  const system = entries.length - regular.length;
+  const readOnly = entries.filter(({ rule }) => isReadOnlyRule(rule)).length;
+  const system = entries.length - regular.length - readOnly;
   const levels = [
     { level: 3, label: zh ? '推荐' : 'Recommended', color: tokens.colorPaletteGreenBackground3 },
     { level: 2, label: zh ? '可选' : 'Optional', color: tokens.colorBrandBackground },
@@ -96,6 +97,10 @@ export function CleanupOverview({
       </>}
       {system > 0 && <Text size={200} className={styles.label}>
         {zh ? `另有 ${system} 项系统任务，需单独运行。` : `${system} separate system tasks require individual review.`}
+      </Text>}
+      {readOnly > 0 && <Text size={200} className={styles.label}>
+        {zh ? 'Windows Installer 缓存仅供查看，不计入清理候选。'
+          : 'Windows Installer caches are read-only and excluded from cleanup.'}
       </Text>}
     </div>
     {!manual ? <>

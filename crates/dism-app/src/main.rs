@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use dism_core::cleaner::{CleanupBusy, CleanupReviewUnavailable};
 use dism_core::drivers::list_drivers;
@@ -22,6 +22,7 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 mod admin_consent;
+mod admin_startup;
 mod admin_window;
 mod desktop_lifecycle;
 mod desktop_security;
@@ -33,6 +34,7 @@ mod state;
 mod static_files;
 mod webview_tickets;
 
+use admin_startup::Stage;
 use desktop_lifecycle::{DesktopLifecycle, WakeEvent, WINDOW_PATH};
 use http_workers::HttpWorkers;
 use request_security::{
@@ -74,6 +76,12 @@ struct ErrorPayload {
 fn main() -> Result<()> {
     let args = Args::parse();
     let is_admin = is_administrator();
+    let admin_window = is_admin && !args.no_window;
+    // Release the wake event, listener and profile before showing an error dialog.
+    run(args, is_admin).map_err(|error| admin_startup::report(error, admin_window))
+}
+
+fn run(args: Args, is_admin: bool) -> Result<()> {
     anyhow::ensure!(
         !args.dev_origin || (cfg!(debug_assertions) && !is_admin),
         "--dev-origin requires a non-elevated debug build"
@@ -81,7 +89,8 @@ fn main() -> Result<()> {
     let wake_event = if args.no_window {
         None
     } else {
-        let Some(event) = WakeEvent::launch_or_signal(args.port, is_admin)? else {
+        let Some(event) = WakeEvent::launch_or_signal(args.port, is_admin).context(Stage::Wake)?
+        else {
             println!("Requested a window from the running DismNext instance.");
             return Ok(());
         };
@@ -120,7 +129,7 @@ fn main() -> Result<()> {
     });
 
     let addr = format!("127.0.0.1:{}", args.port);
-    let server = bind_with_retry(&addr)?;
+    let server = bind_with_retry(&addr).context(Stage::Listener(args.port))?;
     let url = format!("http://{}", addr);
     println!("DismNext server listening on {}", url);
     if let Some(ref d) = state.ui_dir {
@@ -184,6 +193,7 @@ fn main() -> Result<()> {
         if let (Some(event), Some(desktop)) = (&wake_event, &state.desktop) {
             if event.requested()? {
                 if let Err(error) = open_desktop(&state, &url, admin_desktop.as_mut()) {
+                    let error = admin_startup::report(error, admin_desktop.is_some());
                     eprintln!("Could not reopen DismNext: {error:#}");
                 }
             }
@@ -212,7 +222,13 @@ fn open_desktop(
     admin: Option<&mut admin_window::AdminDesktop>,
 ) -> Result<()> {
     if let Some(admin) = admin {
-        admin.open(url)?;
+        admin.open(url).map_err(|error| {
+            if error.is::<Stage>() {
+                error
+            } else {
+                error.context(Stage::Window)
+            }
+        })?;
     } else {
         let token = state.session.issue_browser_launch()?;
         launch_desktop_window(&format!("{url}/#launch={token}"))?;
@@ -233,24 +249,18 @@ fn uninstall_running(state: &AppState) -> bool {
 }
 
 fn bind_with_retry(addr: &str) -> Result<Server> {
-    let mut last_err = String::new();
-    for attempt in 0..20 {
-        match TcpListener::bind(addr) {
-            Ok(listener) => {
-                set_socket_timeouts(&listener, 10_000)?;
-                return Server::from_listener(listener, None).map_err(|error| {
-                    anyhow::anyhow!("Could not start desktop HTTP server: {error}")
-                });
-            }
-            Err(e) => {
-                last_err = e.to_string();
-                if attempt < 19 {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            }
+    let mut listener = TcpListener::bind(addr);
+    for _ in 1..20 {
+        if listener.is_ok() {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(150));
+        listener = TcpListener::bind(addr);
     }
-    Err(anyhow::anyhow!("Failed to bind {}: {}", addr, last_err))
+    let listener = listener.with_context(|| format!("Failed to bind {addr}"))?;
+    set_socket_timeouts(&listener, 10_000)?;
+    Server::from_listener(listener, None)
+        .map_err(|error| anyhow::anyhow!("Could not start desktop HTTP server: {error}"))
 }
 
 fn set_socket_timeouts(listener: &TcpListener, millis: u32) -> io::Result<()> {

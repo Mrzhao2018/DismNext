@@ -158,6 +158,14 @@ impl TargetKey {
     fn file(path: &Path) -> Self {
         Self::File(normalize_win_path(path).to_string_lossy().into_owned())
     }
+
+    fn in_installer_cache(&self) -> bool {
+        static CACHE: OnceLock<PathBuf> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| {
+            normalize_win_path(&crate::win_util::windows_dir_or_default().join("Installer"))
+        });
+        matches!(self, Self::File(path) if Path::new(path).starts_with(cache))
+    }
 }
 
 struct IndexedTarget {
@@ -197,12 +205,12 @@ impl ScanIndex<'_> {
         if self.progress.is_some_and(ScanProgress::is_cancelled) {
             return None;
         }
-        let diagnose = || {
-            let diagnosis = diagnose();
+        // Progress counts unique targets. A later rule may upgrade a fast
+        // diagnosis to an I/O probe without discovering another file.
+        let count_target = || {
             if let Some(progress) = self.progress {
                 progress.file_processed();
             }
-            diagnosis
         };
         let (size, probe, owns_probe) = {
             let mut targets = self.targets[shard]
@@ -218,6 +226,7 @@ impl ScanIndex<'_> {
                         first_rule: rule,
                         other_rules: Vec::new(),
                     });
+                    count_target();
                     return Some((size, status, reason));
                 }
                 Entry::Vacant(entry) => {
@@ -229,6 +238,7 @@ impl ScanIndex<'_> {
                         first_rule: rule,
                         other_rules: Vec::new(),
                     });
+                    count_target();
                     (size, probe, true)
                 }
                 Entry::Occupied(mut entry) => {
@@ -596,7 +606,6 @@ impl RuleCleanOutcome {
             Ok((FileStatus::Ready, bytes)) => {
                 let totals = match target.action {
                     CleanupAction::Delete => &mut self.actions.permanent_delete,
-                    CleanupAction::Recycle => &mut self.actions.recycle,
                     CleanupAction::RemoveDriver(_) => &mut self.actions.remove_driver,
                 };
                 totals.count += 1;
@@ -673,7 +682,6 @@ impl CleanupPath {
 
 enum CleanupAction {
     Delete,
-    Recycle,
     RemoveDriver(String),
 }
 
@@ -699,7 +707,7 @@ fn plan_cleanup(
 
     for rule in rules
         .iter()
-        .filter(|rule| wanted.contains(rule.id.as_str()))
+        .filter(|rule| wanted.contains(rule.id.as_str()) && !is_installer_inventory(rule))
     {
         let owner = outcomes.len();
         let active_scan = select_active_scan(rule, sys);
@@ -732,21 +740,15 @@ fn plan_cleanup(
         };
         let collected = collect_scan_targets(active_scan, sys, usize::MAX, false, rule, None);
         assoc_changed |= collected.assoc_changed;
-        let recycle = collected.system_task_proc.as_deref() == Some("BuiltinInstallerCleanup");
-
         for (key, candidate, file) in collected.files.targets {
             if let Some(&index) = by_key.get(&key) {
                 let target = &mut targets[index];
                 target.status = target.status.max(file.status);
                 target.target.retain_filters(candidate);
-                if recycle && matches!(target.action, CleanupAction::Delete) {
-                    target.action = CleanupAction::Recycle;
-                }
                 continue;
             }
             let action = match &key {
                 TargetKey::Driver(name) => CleanupAction::RemoveDriver(name.clone()),
-                TargetKey::File(_) if recycle => CleanupAction::Recycle,
                 TargetKey::File(_) => CleanupAction::Delete,
             };
             by_key.insert(key, targets.len());
@@ -761,7 +763,11 @@ fn plan_cleanup(
         }
         if include_dirs {
             for dir in collected.removable_dirs {
-                match by_dir.entry(TargetKey::file(&dir.path)) {
+                let key = TargetKey::file(&dir.path);
+                if key.in_installer_cache() {
+                    continue;
+                }
+                match by_dir.entry(key) {
                     Entry::Occupied(entry) => dirs[*entry.get()].1.retain_filters(dir),
                     Entry::Vacant(entry) => {
                         entry.insert(dirs.len());
@@ -804,7 +810,28 @@ fn empty_result(rule: &CleanupRule, applicable: bool) -> CleanupScanResult {
 
 const SQUIRREL_LOG_RULE: &str = "clean-080";
 
+fn installer_action(action: &Action) -> bool {
+    matches!(action, Action::Custom { proc_name, .. }
+        if matches!(proc_name.as_str(), "BuiltinInstallerCleanup" | "BuiltinInstallerBaseline"))
+}
+
+fn is_installer_inventory(rule: &CleanupRule) -> bool {
+    matches!(rule.id.as_str(), "clean-016" | "clean-060")
+        || rule
+            .scans
+            .iter()
+            .any(|scan| scan.actions.iter().any(installer_action))
+}
+
 fn select_active_scan<'a>(rule: &'a CleanupRule, sys: &SystemInfo) -> Option<&'a CleanupScan> {
+    // A legacy catalog can contain direct deletion actions for $PatchCache$.
+    // Never execute alternate or mixed file actions as an inventory rule.
+    if is_installer_inventory(rule)
+        && (rule.scans.len() != 1
+            || !matches!(rule.scans[0].actions.as_slice(), [action] if installer_action(action)))
+    {
+        return None;
+    }
     // An older external catalog could otherwise re-enable recursive removal of
     // pending updates. Enforce the same scope for scans, reviews and dry runs.
     if rule.id == SQUIRREL_LOG_RULE
@@ -1027,8 +1054,15 @@ fn collect_general_action(
         {
             continue;
         }
+        let resolved = root_dir.canonicalize();
+        if resolved
+            .as_ref()
+            .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
+        {
+            continue;
+        }
         let canonical_root = if protected_check {
-            let Ok(canonical) = root_dir.canonicalize() else {
+            let Ok(canonical) = resolved else {
                 continue;
             };
             if crate::diskmap::is_protected_recycle_target(&canonical) {
@@ -1097,12 +1131,17 @@ fn collect_general_action(
                     if has_reparse_point_in_ancestors(&target, true) {
                         continue;
                     }
-                    if canonical_root.as_ref().is_some_and(|root| {
-                        !target.canonicalize().is_ok_and(|path| {
-                            path.starts_with(root)
-                                && !crate::diskmap::is_protected_recycle_target(&path)
+                    let resolved = target.canonicalize();
+                    if resolved
+                        .as_ref()
+                        .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
+                        || canonical_root.as_ref().is_some_and(|root| {
+                            !resolved.is_ok_and(|path| {
+                                path.starts_with(root)
+                                    && !crate::diskmap::is_protected_recycle_target(&path)
+                            })
                         })
-                    }) {
+                    {
                         continue;
                     }
                     let Ok(t_meta) = std::fs::symlink_metadata(&target) else {
@@ -1334,6 +1373,9 @@ fn record_file_with_size(
 ) {
     let path_str = path.to_string_lossy().into_owned();
     let key = TargetKey::file(path);
+    if key.in_installer_cache() {
+        return;
+    }
     let io_probe = !reparse && (*probe_budget > 0 || size_bytes >= 4 * 1024 * 1024);
     let Some((size_bytes, status, reason)) =
         files.observe(&key, seen_paths, size_bytes, io_probe, || {
@@ -1513,6 +1555,96 @@ mod tests {
                 restart: None,
             }],
         }
+    }
+
+    #[test]
+    fn installer_inventory_is_read_only_even_for_explicit_ids_and_legacy_catalogs() {
+        let catalog = crate::Catalog::load(None).unwrap();
+        let mut sys = SystemInfo::collect();
+        sys.is_admin = true;
+        let root = std::env::temp_dir().join(format!("dismnext-inventory-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("keep.msi"), b"keep").unwrap();
+        for id in ["clean-016", "clean-060"] {
+            let old = test_rule(id, &root, &[]);
+            let mut current = catalog
+                .cleanup_rules
+                .iter()
+                .find(|r| r.id == id)
+                .unwrap()
+                .clone();
+            current.scans[0].applicable = Condition::True;
+            let mut mixed = current.clone();
+            mixed.id = format!("other-{id}");
+            mixed.scans[0].actions.push(old.scans[0].actions[0].clone());
+            let scan = scan_rule_preview(&current, &sys);
+            assert!(scan.applicable && scan.is_system_task);
+            assert!(scan
+                .system_task_proc
+                .as_deref()
+                .is_some_and(is_deferred_system_task_proc));
+            assert!(scan.system_task_hint.is_some() && scan.preview_files.is_empty());
+            assert_eq!((scan.cleanable_count, scan.cleanable_bytes), (0, 0));
+            assert!(!scan_rule(&old, &sys).applicable);
+            assert!(!scan_rule(&mixed, &sys).applicable);
+            for rule in [current, old, mixed] {
+                let ids = [rule.id.clone()];
+                let rules = [rule];
+                let batch = scan_all_with_summary(&rules, &sys);
+                assert_eq!(batch.summary.cleanable_bytes, 0);
+                assert!(execute_cleanup(&rules, &ids, &sys, true)
+                    .outcomes
+                    .is_empty());
+                let (_, review) = ReviewedCleanup::prepare(&rules, &ids, &sys);
+                assert!(review.outcomes.is_empty());
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn installer_cache_targets_are_excluded_before_diagnosis_under_any_rule() {
+        let windows = crate::win_util::windows_dir_or_default();
+        let mut files = CollectedFiles::default();
+        let mut seen = HashSet::new();
+        let mut budget = 2;
+        for tail in [
+            r"INSTALLER\fake.msi",
+            r"Temp\..\Installer\fake.msp",
+            r"Installer\$PatchCache$\fake.dll",
+        ] {
+            record_file_with_size(
+                &windows.join(tail),
+                512,
+                false,
+                &mut files,
+                &mut seen,
+                true,
+                &mut budget,
+            );
+        }
+        assert!(files.targets.is_empty() && seen.is_empty());
+        assert_eq!(budget, 2);
+        assert!(!TargetKey::file(&windows.join(r"InstallerOther\a.msi")).in_installer_cache());
+    }
+
+    #[test]
+    fn upgrading_a_shared_file_probe_does_not_count_a_second_file() {
+        let progress = ScanProgress::default();
+        let index = ScanIndex {
+            progress: Some(&progress),
+            ..Default::default()
+        };
+        let key = TargetKey::File("shared.tmp".into());
+        index
+            .observe(&key, 0, 1, false, || (FileStatus::Ready, None))
+            .unwrap();
+        let (_, status, _) = index
+            .observe(&key, 1, 1, true, || (FileStatus::Locked, None))
+            .unwrap();
+        assert!(matches!(status, FileStatus::Locked));
+        let snapshot = serde_json::to_value(progress.snapshot()).unwrap();
+        assert_eq!(snapshot["processed_files"], 1);
     }
 
     #[test]

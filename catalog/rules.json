@@ -1107,20 +1107,20 @@
     {
       "id": "clean-016",
       "name": {
-        "zh": "Installer目录",
-        "en": "Installer Folder"
+        "zh": "Windows Installer 安装缓存（只读）",
+        "en": "Windows Installer cache (read-only)"
       },
       "group": {
         "zh": "系统相关",
         "en": "System"
       },
       "description": {
-        "zh": "清理被取代的msp补丁并减少Installer目录的大小。",
-        "en": "Clean replaced msp patches and reduce the size of Installer folder."
+        "zh": "统计 Windows Installer 目录顶层的 MSI 安装包和 MSP 补丁，并核对注册表引用。所有文件均保留。",
+        "en": "Measure top-level MSI and MSP files in the Windows Installer cache and check registry references. All files are retained."
       },
       "warning": {
-        "zh": "(这是一个实验性功能)清理后将无法卸载被取代的msp更新，如果有卸载更新需求请勿使用此选项。",
-        "en": "(Experimental) After cleaning, replaced msp updates cannot be uninstalled. If you wish to uninstall updates, please do NOT check this item."
+        "zh": "即使未匹配到注册表引用，应用修复、更新或卸载仍可能需要这些文件。",
+        "en": "Repairs, updates and uninstalls may still need files without a matching registry reference."
       },
       "level": 0,
       "work": null,
@@ -1134,7 +1134,7 @@
           "warning_override": null,
           "applicable": {
             "type": "FileExist",
-            "file_path": "%SystemDrive%\\Windows\\Installer",
+            "file_path": "%SystemRoot%\\Installer",
             "wow64": null
           },
           "named_applicables": {},
@@ -4159,20 +4159,20 @@
     {
       "id": "clean-060",
       "name": {
-        "zh": "Installer基线缓存",
-        "en": "Installer Baseline Cache"
+        "zh": "Windows Installer 基线缓存（只读）",
+        "en": "Windows Installer baseline cache (read-only)"
       },
       "group": {
         "zh": "系统相关",
         "en": "System"
       },
       "description": {
-        "zh": "使用Installer技术的安装程序产生的缓存。",
-        "en": "Cache created by installation wizards that utilize the Installer package."
+        "zh": "检测 Windows Installer 的 $PatchCache$ 基线缓存目录，保留全部内容。",
+        "en": "Check for the Windows Installer $PatchCache$ baseline directory and retain all its contents."
       },
       "warning": {
-        "zh": "可能导致卸载Office、VM等应用程序需要安装包。",
-        "en": "You may need the installer packages when uninstalling Office, VM, and other applications."
+        "zh": "修复应用或卸载更新时可能需要这些文件。",
+        "en": "App repairs or patch removal may require these files."
       },
       "level": 0,
       "work": null,
@@ -4185,34 +4185,16 @@
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "And",
-            "children": [
-              {
-                "type": "FileExist",
-                "file_path": "%SystemRoot%\\Installer\\$PatchCache$",
-                "wow64": null
-              },
-              {
-                "type": "Not",
-                "children": [
-                  {
-                    "type": "FileExist",
-                    "file_path": "%SystemDrive%\\Program Files\\Common Files\\Apple",
-                    "wow64": null
-                  }
-                ]
-              }
-            ]
+            "type": "FileExist",
+            "file_path": "%SystemRoot%\\Installer\\$PatchCache$",
+            "wow64": null
           },
           "named_applicables": {},
           "actions": [
             {
-              "type": "General",
-              "root_path": "%SystemRoot%\\Installer\\$PatchCache$\\",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
-              "excluded": []
+              "type": "Custom",
+              "proc_name": "BuiltinInstallerBaseline",
+              "flags": null
             }
           ],
           "rescan": false,

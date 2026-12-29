@@ -613,13 +613,21 @@ export interface FeatureToggleOutcome {
   output: string;
 }
 
+export interface InstallerCacheStatus {
+  package_count: number;
+  package_bytes: number;
+  registry_complete: boolean;
+  directory_complete: boolean;
+  unmatched_count: number | null;
+  unmatched_bytes: number | null;
+}
+
 export interface SystemTaskStatus {
   compact_os_enabled: boolean;
   compact_os_raw_output: string;
   outdated_drivers_count: number;
   outdated_drivers_bytes: number;
-  orphaned_installer_count: number;
-  orphaned_installer_bytes: number;
+  installer_cache: InstallerCacheStatus;
 }
 
 export interface SystemTaskExecOutcome {
@@ -934,8 +942,7 @@ export interface HealthReportPayload {
   recommended_bytes: number;
   outdated_drivers_count: number;
   outdated_drivers_bytes: number;
-  orphaned_installer_count: number;
-  orphaned_installer_bytes: number;
+  installer_cache: InstallerCacheStatus;
   enabled_startups: number;
   auto_services: number;
   enabled_tasks: number;

@@ -1,11 +1,22 @@
 import type { CleanupReview, CleanupScanResult, CleanupScanSummary, CleanupScope, DiskStats } from './api';
 
-type Recommendation = Pick<CleanupScanResult, 'level' | 'is_system_task'>;
-type Candidate = Pick<CleanupScanResult, 'id' | 'cleanable_bytes'>;
-type CacheRule = Pick<CleanupScanResult, 'source' | 'is_system_task'>;
+type RuleIdentity = Pick<CleanupScanResult, 'id'> & Partial<Pick<CleanupScanResult, 'system_task_proc'>>;
+type Recommendation = RuleIdentity & Pick<CleanupScanResult, 'level' | 'is_system_task'>;
+type Candidate = RuleIdentity & Pick<CleanupScanResult, 'cleanable_bytes'>;
+type CacheRule = RuleIdentity & Pick<CleanupScanResult, 'source' | 'is_system_task'>;
+
+// Catalog rows can arrive before scanning has populated the built-in procedure.
+export function isReadOnlyRule(rule: RuleIdentity): boolean {
+  return rule.id === 'clean-016' || rule.id === 'clean-060'
+    || rule.system_task_proc === 'BuiltinInstallerCleanup' || rule.system_task_proc === 'BuiltinInstallerBaseline';
+}
+
+export function isCleanupRule(rule: RuleIdentity & Pick<CleanupScanResult, 'is_system_task'>): boolean {
+  return !rule.is_system_task && !isReadOnlyRule(rule);
+}
 
 export function scopeForRule(rule: CacheRule): CleanupScope {
-  if (rule.is_system_task) return 'all';
+  if (!isCleanupRule(rule)) return 'all';
   switch (rule.source) {
     case 'developer-cache': return 'developer';
     case 'app-cache':
@@ -19,7 +30,8 @@ export function canSelectRule(
   scope: CleanupScope,
   summary: CleanupScanSummary | null
 ) {
-  if (scope === 'all') return !entry.rule.is_system_task;
+  if (!isCleanupRule(entry.rule)) return false;
+  if (scope === 'all') return true;
   return summary !== null && entry.scanned && entry.rule.cleanable_count > 0 && scopeForRule(entry.rule) === scope;
 }
 
@@ -30,16 +42,16 @@ export type CleanupSelections = Partial<Record<CleanupScope, {
 
 export function scopeSelection(
   scope: CleanupScope,
-  entries: readonly { rule: Recommendation & { id: string } }[],
+  entries: readonly { rule: Recommendation }[],
   summary: CleanupScanSummary | null,
   selections: CleanupSelections
 ): Set<string> {
   const selection = selections[scope];
-  if (scope !== 'all') {
-    // The same rules may have very different targets after the next scan.
-    return summary && selection?.summary === summary ? selection.ids : new Set<string>();
-  }
-  return selection?.ids ?? new Set(entries.filter(({ rule }) => isRecommendedRule(rule)).map(({ rule }) => rule.id));
+  // The same rules may have very different targets after the next scan.
+  if (scope !== 'all' && (!summary || selection?.summary !== summary)) return new Set<string>();
+  return new Set(entries.filter(({ rule }) => selection
+    ? isCleanupRule(rule) && selection.ids.has(rule.id)
+    : isRecommendedRule(rule)).map(({ rule }) => rule.id));
 }
 
 // A response that arrives after a scope change must be discarded server-side too.
@@ -53,6 +65,7 @@ export function createCleanupReviewGuard(discard: (planId: string) => void) {
     invalidate,
     async request(ids: string[], review: (ids: string[]) => Promise<CleanupReview>) {
       invalidate();
+      if (ids.some((id) => isReadOnlyRule({ id }))) return null;
       const current: { planId?: string } = {};
       pending = current;
       const result = await review(ids);
@@ -78,7 +91,7 @@ export function createCleanupReviewGuard(discard: (planId: string) => void) {
 }
 
 export function isRecommendedRule(rule: Recommendation): boolean {
-  return rule.level === 3 && !rule.is_system_task;
+  return rule.level === 3 && isCleanupRule(rule);
 }
 
 export function calculateRecommendedBytes(
@@ -93,10 +106,11 @@ export function calculateSelectedBytes(
   entries: readonly { rule: Candidate }[],
   summary: CleanupScanSummary | null
 ): number | null {
-  if (entries.length === 0) return 0;
+  const candidates = entries.filter(({ rule }) => !isReadOnlyRule(rule));
+  if (candidates.length === 0) return 0;
   if (!summary) return null;
-  const selected = new Set(entries.map(({ rule }) => rule.id));
-  let bytes = entries.reduce((total, { rule }) => total + rule.cleanable_bytes, 0);
+  const selected = new Set(candidates.map(({ rule }) => rule.id));
+  let bytes = candidates.reduce((total, { rule }) => total + rule.cleanable_bytes, 0);
   for (const overlap of summary.overlaps) {
     const count = overlap.rule_ids.filter((id) => selected.has(id)).length;
     if (count > 1) bytes -= (count - 1) * overlap.cleanable_bytes;

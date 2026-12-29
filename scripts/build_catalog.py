@@ -839,6 +839,14 @@ def build_catalog() -> dict[str, Any]:
         raise ValueError("Legacy import would overlap the reserved application cache IDs")
     cleanup_rules.extend(app_cache_rules())
 
+    # Legacy Installer actions include a wildcard deletion of $PatchCache$.
+    # Keep the two reserved IDs aligned with the shipped inventory-only rules.
+    shipped = json.loads(SHIPPED_CATALOG.read_text(encoding="utf-8"))
+    inventory = {rule["id"]: rule for rule in shipped["cleanup_rules"]}
+    for i, rule in enumerate(cleanup_rules):
+        if rule["id"] in ("clean-016", "clean-060"):
+            cleanup_rules[i] = inventory[rule["id"]]
+
     # 4. Append modern Windows 11 (23H2/24H2/25H2/26H2) optimization tweaks into matching groups
     def reg_ex(key: str, val: str, rtype: str | None = None, data: str | None = None) -> dict[str, Any]:
         return {

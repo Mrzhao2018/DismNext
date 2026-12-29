@@ -1,19 +1,19 @@
 use super::{
-    collect_general_action, record_file_with_size, CleanupPath, CollectedFiles, FileStatus,
-    PreviewFile, TargetKey,
+    collect_general_action, CleanupPath, CollectedFiles, FileStatus, PreviewFile, TargetKey,
 };
 use crate::catalog::{Action, CleanupScan, LocalizedText};
 use crate::sysinfo::SystemInfo;
-use crate::win_util::{has_reparse_point_in_ancestors, windows_dir_or_default};
+use crate::win_util::windows_dir_or_default;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// Returns true if the Builtin custom proc is triggered via dedicated system task actions
-/// rather than normal batch file-checkbox deletion.
+/// Read-only inventories and dedicated system tasks cannot be selected for batch cleanup.
 pub fn is_deferred_system_task_proc(proc_name: &str) -> bool {
     matches!(
         proc_name,
         "BuiltinComponentCleanup"
+            | "BuiltinInstallerCleanup"
+            | "BuiltinInstallerBaseline"
             | "BuiltinCompactOs"
             | "BuiltinHardLinkMerge"
             | "BuiltinAppxCleanup"
@@ -26,12 +26,7 @@ pub fn is_deferred_system_task_proc(proc_name: &str) -> bool {
 pub fn scan_custom_proc_name(scan: &CleanupScan) -> Option<String> {
     for action in &scan.actions {
         if let Action::Custom { proc_name, .. } = action {
-            if is_deferred_system_task_proc(proc_name)
-                || matches!(
-                    proc_name.as_str(),
-                    "BuiltinDriverCleanup" | "BuiltinInstallerCleanup"
-                )
-            {
+            if is_deferred_system_task_proc(proc_name) || proc_name == "BuiltinDriverCleanup" {
                 return Some(proc_name.clone());
             }
         }
@@ -111,34 +106,16 @@ pub(super) fn handle_custom_proc(
             );
         }
         "BuiltinInstallerCleanup" => {
-            let orphans = crate::systasks::find_orphaned_installer_files();
-            let orphan_count = orphans.len();
-            for (path, sz) in orphans {
-                if files.cancelled() {
-                    return;
-                }
-                let reparse = has_reparse_point_in_ancestors(&path, true);
-                record_file_with_size(
-                    &path,
-                    sz,
-                    reparse,
-                    files,
-                    seen_paths,
-                    sys.is_admin,
-                    probe_budget,
-                );
-            }
-            *is_system_task = false;
+            *is_system_task = true;
+            *system_task_proc = Some(proc_name.to_string());
+            *system_task_hint = Some(crate::systasks::installer_cache_status().summary());
+        }
+        "BuiltinInstallerBaseline" => {
+            *is_system_task = true;
             *system_task_proc = Some(proc_name.to_string());
             *system_task_hint = Some(LocalizedText {
-                zh: format!(
-                    "已交叉核验 Installer\\UserData / Classes / Uninstall 数据库，检出 {} 个无引用 .msi/.msp 安装缓存；执行清理时将先移入回收站以便随时恢复。",
-                    orphan_count
-                ),
-                en: format!(
-                    "Cross-checked Installer\\UserData, Classes, and Uninstall databases and found {} unreferenced .msi/.msp file(s); cleanup moves files to the Windows Recycle Bin for reversibility.",
-                    orphan_count
-                ),
+                zh: "检测到 $PatchCache$ 基线缓存目录。此项只读，目录及其中的文件全部保留。".into(),
+                en: "The $PatchCache$ baseline directory is present. This check is read-only. All contents are retained.".into(),
             });
         }
         "BuiltinComponentCleanup" => {
