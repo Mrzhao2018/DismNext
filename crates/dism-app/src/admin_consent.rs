@@ -251,6 +251,17 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
             "清空清理历史",
             "删除当前用户的全部清理记录、空间趋势和缓存再增长数据。不会改动原文件。".to_owned(),
         ),
+        "/api/cleanup/history/reset" if data["confirm"] == true => {
+            let fingerprint = get("fingerprint")?;
+            ensure!(
+                fingerprint.len() == 64 && fingerprint.bytes().all(|c| c.is_ascii_hexdigit()),
+                "请先重新读取损坏的清理历史。"
+            );
+            (
+                "重置损坏的清理历史",
+                "这会永久清除当前用户的清理记录、空间趋势和缓存观测。若无法读取原开关，记录将暂停。不会改动原文件。".to_owned(),
+            )
+        }
         "/api/cleanup/execute" if data["dry_run"] == true => return Ok(None),
         "/api/scans/start" => match get("kind")? {
             "developer_components"
@@ -389,6 +400,19 @@ mod tests {
         assert!(check(clear, json!({"confirm":true})).unwrap().is_some());
         assert!(check(clear, json!({"confirm":false})).is_err());
         assert!(check(clear, json!({})).is_err());
+        let reset = "/api/cleanup/history/reset";
+        assert!(
+            check(reset, json!({"confirm":true, "fingerprint":"a".repeat(64)}))
+                .unwrap()
+                .is_some()
+        );
+        assert!(check(
+            reset,
+            json!({"confirm":false, "fingerprint":"a".repeat(64)})
+        )
+        .is_err());
+        assert!(check(reset, json!({"confirm":true})).is_err());
+        assert!(check(reset, json!({"confirm":true, "fingerprint":"invalid"})).is_err());
     }
 
     #[test]

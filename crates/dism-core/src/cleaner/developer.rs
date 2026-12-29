@@ -76,23 +76,41 @@ pub(crate) fn roots(tool: DeveloperCache) -> Vec<PathBuf> {
 }
 
 fn roots_with(tool: DeveloperCache, get: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    checked_roots(tool, get, &mut false)
+}
+
+fn checked_roots(
+    tool: DeveloperCache,
+    get: impl Fn(&str) -> Option<OsString>,
+    partial: &mut bool,
+) -> Vec<PathBuf> {
     use DeveloperCache::*;
     let mut found = Vec::new();
     let mut seen = HashSet::new();
-    let mut add = |base: PathBuf, suffix: &str| {
+    let mut add = |base: PathBuf, suffix: &str, partial: &mut bool| {
         let root = if suffix.is_empty() {
             base.clone()
         } else {
             base.join(suffix)
         };
-        if seen.insert(normalize_win_path(&root))
-            && !has_reparse_point_in_ancestors(&root, true)
-            && root.is_dir()
-            && !is_protected_recycle_target(&root)
-            && (suffix.is_empty() || !project(&base))
-            && !project(&root)
-        {
-            found.push(root);
+        if !seen.insert(normalize_win_path(&root)) {
+            return;
+        }
+        if has_reparse_point_in_ancestors(&root, true) {
+            *partial = true;
+            return;
+        }
+        match root.symlink_metadata() {
+            Ok(m)
+                if m.is_dir()
+                    && !is_protected_recycle_target(&root)
+                    && (suffix.is_empty() || !project(&base))
+                    && !project(&root) =>
+            {
+                found.push(root)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => *partial = true,
         }
     };
     let (variable, defaults, suffixes): (&str, &[(&str, &str)], &[&str]) = match tool {
@@ -121,23 +139,25 @@ fn roots_with(tool: DeveloperCache, get: impl Fn(&str) -> Option<OsString>) -> V
     };
     if let Some(value) = get(variable) {
         // A malformed override must not silently redirect a cleanup to a default cache.
-        if let Some(path) = configured_path(value) {
-            if !is_protected_recycle_target(&path) {
-                if tool == Pnpm {
-                    add(path, "pnpm");
-                } else {
-                    for suffix in suffixes {
-                        add(path.clone(), suffix);
-                    }
+        if let Some(path) = configured_path(value).filter(|p| !is_protected_recycle_target(p)) {
+            if tool == Pnpm {
+                add(path, "pnpm", partial);
+            } else {
+                for suffix in suffixes {
+                    add(path.clone(), suffix, partial);
                 }
             }
+        } else {
+            *partial = true;
         }
     } else {
         for (name, folder) in defaults {
             if let Some(base) = get(name).and_then(configured_path) {
                 for suffix in suffixes {
-                    add(base.join(folder), suffix);
+                    add(base.join(folder), suffix, partial);
                 }
+            } else {
+                *partial = true;
             }
         }
     }
@@ -284,7 +304,8 @@ pub(super) fn collect(
     seen: &mut HashSet<TargetKey>,
     budget: &mut usize,
 ) {
-    collect_roots(tool, roots(tool), sys.is_admin, files, seen, budget);
+    let roots = checked_roots(tool, |name| std::env::var_os(name), &mut files.incomplete);
+    collect_roots(tool, roots, sys.is_admin, files, seen, budget);
 }
 
 fn collect_roots(
@@ -300,6 +321,7 @@ fn collect_roots(
             break;
         }
         let Ok(_pins) = pin_directory(&root, false) else {
+            files.incomplete = true;
             continue;
         };
         walk(tool, &root, &root, admin, files, seen, budget);
@@ -316,6 +338,7 @@ fn walk(
     budget: &mut usize,
 ) {
     let Ok(entries) = fs::read_dir(directory) else {
+        files.incomplete = true;
         return;
     };
     let relative = directory.strip_prefix(root).expect("descendant of cache");
@@ -326,25 +349,40 @@ fn walk(
         if files.cancelled() {
             return;
         }
-        let Ok(entry) = entry else { return };
+        let Ok(entry) = entry else {
+            files.incomplete = true;
+            return;
+        };
         let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
+        let Some(name) = name.to_str() else {
+            files.incomplete = true;
+            continue;
+        };
         if PROJECT_MARKERS
             .iter()
             .any(|marker| marker.eq_ignore_ascii_case(name))
         {
+            files.incomplete = true;
             return;
         }
         let Some(kind) = identify(tool, &parents, name) else {
             continue;
         };
-        let Ok(meta) = entry.metadata() else { continue };
+        let Ok(meta) = entry.metadata() else {
+            files.incomplete = true;
+            continue;
+        };
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            files.incomplete = true;
             continue;
         }
         match kind {
             Entry::Directory if !meta.is_dir() => continue,
-            Entry::File if !meta.is_file() || !super::old_enough(&meta, files.modified_before) => {
+            Entry::File
+                if !meta.is_file()
+                    || (!files.preview_only
+                        && !super::old_enough(&meta, files.modified_before)) =>
+            {
                 continue
             }
             _ => candidates.push((entry.path(), kind)),
@@ -359,12 +397,15 @@ fn walk(
                 let Ok(handle) =
                     open_for_verification(&path, true, FILE_LIST_DIRECTORY, FILE_SHARE_READ)
                 else {
+                    files.incomplete = true;
                     continue;
                 };
                 if handle.metadata().is_ok_and(|m| {
                     m.is_dir() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
                 }) {
                     walk(tool, root, &path, admin, files, seen, budget);
+                } else {
+                    files.incomplete = true;
                 }
             }
             Entry::File => record_file_with_meta(&path, None, files, seen, admin, budget),
@@ -443,6 +484,63 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn crossing_age_cutoff_does_not_inflate_cache_growth() {
+        let dir = Fixture::new();
+        let file = dir.aged(r"pnpm-cache\v11\metadata-full\registry.npmjs.org\@scope\foo.jsonl");
+        let sample = |days| {
+            File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(SystemTime::now() - DAY * days)
+                .unwrap();
+            let mut files = CollectedFiles {
+                preview_only: true,
+                modified_before: Some(SystemTime::now() - DAY * 7),
+                require_single_link: true,
+                ..Default::default()
+            };
+            collect_roots(
+                Pnpm,
+                roots_with(Pnpm, |name| dir.env(name)),
+                false,
+                &mut files,
+                &mut HashSet::new(),
+                &mut 64,
+            );
+            (files.matched_bytes(), files.ready.bytes, files.items.len())
+        };
+        assert_eq!(sample(6), (Some(5), 0, 0));
+        assert_eq!(sample(8), (Some(5), 5, 1));
+    }
+
+    #[test]
+    fn missing_optional_roots_are_empty_but_failed_traversal_is_not_zero() {
+        let dir = Fixture::new();
+        let mut incomplete = false;
+        let roots = checked_roots(Pnpm, |name| dir.env(name), &mut incomplete);
+        assert!(roots.is_empty() && !incomplete);
+        let path = dir.0.join("pnpm-cache");
+        let mut files = CollectedFiles {
+            preview_only: true,
+            ..Default::default()
+        };
+        // A root disappeared after discovery but before the walker listed it.
+        walk(
+            Pnpm,
+            &path,
+            &path,
+            false,
+            &mut files,
+            &mut HashSet::new(),
+            &mut 64,
+        );
+        assert_eq!(files.matched_bytes(), None);
+        let roots = checked_roots(Pnpm, |_| Some("relative".into()), &mut incomplete);
+        assert!(roots.is_empty() && incomplete);
     }
 
     #[test]

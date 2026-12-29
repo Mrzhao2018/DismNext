@@ -700,6 +700,7 @@ mod tests {
             is_system_task,
             system_task_proc: None,
             system_task_hint: None,
+            matched_bytes: Some(100),
             cleanable_bytes: 100,
             cleanable_count: 1,
             skipped_locked_bytes: 0,

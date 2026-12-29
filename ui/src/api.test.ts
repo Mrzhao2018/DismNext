@@ -84,11 +84,13 @@ describe('desktop API session', () => {
     await api.simulateCleanup(ids, 'apps');
     await api.reviewCleanup(ids, 'apps');
     await api.confirmCleanup('reviewed-apps');
+    await api.confirmCleanup('reviewed-archive', true);
     expect(fetch.mock.calls.map(([path, options]) => [path, JSON.parse(options.body)])).toEqual([
       ['/api/scans/start', { kind: 'cleanup_rules', scope: 'apps' }],
       ['/api/cleanup/execute', { rule_ids: ids, dry_run: true, scope: 'apps' }],
       ['/api/cleanup/review', { rule_ids: ids, scope: 'apps' }],
       ['/api/cleanup/confirm', { plan_id: 'reviewed-apps' }],
+      ['/api/cleanup/confirm', { plan_id: 'reviewed-archive', acknowledge_archive_loss: true }],
     ]);
   });
 
@@ -106,6 +108,24 @@ describe('desktop API session', () => {
       ['/api/cleanup/history/delete', 'POST', { id: 'a'.repeat(32) }],
       ['/api/cleanup/history/clear', 'POST', { confirm: true }],
     ]);
+  });
+
+  it('only offers history recovery for a complete damage fingerprint and sends it back on reset', async () => {
+    const { fetch } = mockSession('', token);
+    const { api, CleanupHistoryDamage } = await import('./api');
+    const fingerprint = 'e'.repeat(64);
+    for (const [status, value] of [[403, fingerprint], [500, fingerprint], [422, 'bad']] as const) {
+      fetch.mockResolvedValueOnce(Response.json({ error: 'read failed', history_recovery: value }, { status }));
+      await expect(api.getCleanupHistory()).rejects.not.toBeInstanceOf(CleanupHistoryDamage);
+    }
+    fetch.mockResolvedValueOnce(Response.json({ error: 'damaged', history_recovery: fingerprint }, { status: 422 }));
+    await expect(api.getCleanupHistory()).rejects.toMatchObject({ status: 422, fingerprint });
+    expect(fetch).toHaveBeenCalledTimes(4);
+    fetch.mockResolvedValueOnce(Response.json({ enabled: false, records: [], samples: [], growth: [] }));
+    await api.resetDamagedCleanupHistory(fingerprint);
+    expect(fetch).toHaveBeenLastCalledWith('/api/cleanup/history/reset', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ confirm: true, fingerprint }),
+    }));
   });
 
   it('requests the read-only component inventory and a fresh desktop list without an uninstall payload', async () => {

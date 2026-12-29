@@ -251,15 +251,19 @@ fn dispatch_tool_call(
                 !rule_ids.is_empty(),
                 "'rule_ids' must contain at least one rule ID"
             );
+            catalog.validate_cleanup_selection(CleanupScope::All, &rule_ids)?;
             if name == "dismnext_review_cleanup" {
                 let (plan, report) =
                     ReviewedCleanup::prepare(&catalog.cleanup_rules, &rule_ids, &sys);
                 progress.check()?;
+                let archive = plan.requires_archive_ack();
                 let plan_id =
                     (!report.outcomes.is_empty()).then(|| reviews.store(plan, Instant::now()));
-                return Ok(
-                    json!({ "plan_id": plan_id, "expires_in_seconds": CLEANUP_REVIEW_TTL.as_secs(), "report": report }),
-                );
+                let mut response = json!({ "plan_id": plan_id, "expires_in_seconds": CLEANUP_REVIEW_TTL.as_secs(), "report": report });
+                if archive {
+                    response["requires_archive_ack"] = true.into();
+                }
+                return Ok(response);
             }
             anyhow::ensure!(
                 args.get("dry_run").is_none_or(|value| value.as_bool() == Some(true)),
@@ -280,7 +284,10 @@ fn dispatch_tool_call(
             let plan = reviews
                 .take(id, Instant::now())
                 .ok_or(CleanupReviewUnavailable)?;
-            Ok(serde_json::to_value(plan.confirm(&lease))?)
+            let acknowledged = args["acknowledge_archive_loss"] == true;
+            Ok(serde_json::to_value(
+                plan.confirm_with_system(&lease, acknowledged)?.0,
+            )?)
         }
         "dismnext_analyze_disk" => {
             let target = args
@@ -644,6 +651,49 @@ mod tests {
 
     fn test_catalog() -> Catalog {
         Catalog::load(None).expect("embedded catalog should load")
+    }
+
+    #[test]
+    fn mcp_archives_require_separate_review_and_explicit_consent() -> Result<()> {
+        let mut catalog = crate::catalog::parse_embedded_catalog()?;
+        let id = crate::catalog::ARCHIVE_RULE_ID;
+        // Exercise the confirmation contract without touching the host's sessions.
+        catalog.cleanup_rules.retain(|r| r.id == id);
+        catalog.cleanup_rules[0].scans[0].applicable = crate::catalog::Condition::False;
+        let mut reviews = CleanupReviews::default();
+        let mut call = |name, args: Value| {
+            dispatch_tool_call(
+                name,
+                &args,
+                &catalog,
+                &mut reviews,
+                &ScanProgress::default(),
+            )
+        };
+        let review = "dismnext_review_cleanup";
+        let confirm = "dismnext_confirm_cleanup";
+        assert!(call(review, json!({"rule_ids":[id, "clean-088"]})).is_err());
+        assert!(call(review, json!({"rule_ids":[id, id]})).is_err());
+        for ack in [Value::Null, json!("true"), json!(false), json!(true)] {
+            let result = call(review, json!({"rule_ids":[id]}))?;
+            assert_eq!(result["requires_archive_ack"], true);
+            let mut args = json!({"plan_id":result["plan_id"]});
+            if !ack.is_null() {
+                args["acknowledge_archive_loss"] = ack.clone();
+            }
+            assert_eq!(call(confirm, args.clone()).is_ok(), ack == true);
+            args["acknowledge_archive_loss"] = json!(true);
+            assert!(call(confirm, args).is_err());
+        }
+        let report = execute_cleanup(
+            &catalog.cleanup_rules,
+            &[id.into()],
+            &SystemInfo::collect(),
+            false,
+        );
+        assert_eq!(report.outcomes[0].failed_files, 1);
+        assert_eq!(report.history_saved, None);
+        Ok(())
     }
 
     #[test]

@@ -32,6 +32,12 @@ struct HistoryClear {
     confirm: bool,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryReset {
+    confirm: bool,
+    fingerprint: String,
+}
+#[derive(Deserialize)]
 struct ExecuteReq {
     rule_ids: Vec<String>,
     dry_run: bool,
@@ -49,6 +55,8 @@ struct CleanupReviewReq {
 #[derive(Deserialize)]
 struct CleanupPlanReq {
     plan_id: String,
+    #[serde(default)]
+    acknowledge_archive_loss: bool,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +97,13 @@ fn admin_summary(report: &dism_core::cleaner::CleanupExecutionReport) -> String 
     let mut text = format!(
         "永久删除 {permanent} 项，移入回收站 {recycle} 项，卸载驱动 {drivers} 项。\n另检查 {directories} 个目录，仅移除空目录。\n\n"
     );
+    if report
+        .outcomes
+        .iter()
+        .any(|r| r.id == dism_core::catalog::ARCHIVE_RULE_ID)
+    {
+        text.push_str("将永久删除会话归档和对话记录，可能包含唯一副本，无法恢复。\n\n");
+    }
     text.push_str(&rules.join("\n"));
     text
 }
@@ -118,6 +133,13 @@ pub(super) fn handle(
             let payload: HistoryClear = read_json_body(req)?;
             anyhow::ensure!(payload.confirm, "Explicit confirmation required");
             Ok(serde_json::to_value(cleanup_history::clear()?)?)
+        }
+        (&Method::Post, "/api/cleanup/history/reset") => {
+            let payload: HistoryReset = read_json_body(req)?;
+            anyhow::ensure!(payload.confirm, "Explicit confirmation required");
+            Ok(serde_json::to_value(cleanup_history::reset_damaged(
+                &payload.fingerprint,
+            )?)?)
         }
         (&Method::Get, "/api/cleanup/rules") => {
             let cat = state.catalog.read().unwrap();
@@ -183,6 +205,7 @@ pub(super) fn handle(
             let _lease = CleanupLease::try_acquire()?;
             let rules = selected_rules(state, payload.scope, &payload.rule_ids)?;
             let (plan, report) = ReviewedCleanup::prepare(&rules, &payload.rule_ids, &sys);
+            let archive = plan.requires_archive_ack();
             let mut operation = state.try_cleanup()?;
             let plan_id = (!report.outcomes.is_empty())
                 .then(|| operation.reviews.store(plan, Instant::now()));
@@ -190,7 +213,11 @@ pub(super) fn handle(
                 .as_ref()
                 .filter(|_| state.webview.is_some())
                 .map(|id| (id.clone(), admin_summary(&report)));
-            Ok(serde_json::json!({ "plan_id": plan_id, "report": report }))
+            let mut response = serde_json::json!({ "plan_id": plan_id, "report": report });
+            if archive {
+                response["requires_archive_ack"] = true.into();
+            }
+            Ok(response)
         }
         (&Method::Post, "/api/cleanup/confirm") => {
             let payload: CleanupPlanReq = read_json_body(req)?;
@@ -216,7 +243,8 @@ pub(super) fn handle(
                 state.invalidate_cleanup(&mut operation);
                 plan
             };
-            let (report, before, after) = plan.confirm_with_system(&lease);
+            let (report, before, after) =
+                plan.confirm_with_system(&lease, payload.acknowledge_archive_loss)?;
             Ok(serde_json::json!({
                 "report": report,
                 "before_disk": before,
@@ -375,6 +403,7 @@ pub(crate) fn cleanup_rules_stub_list(
                     is_system_task: is_sys_task,
                     system_task_proc,
                     system_task_hint: None,
+                    matched_bytes: None,
                     cleanable_bytes: 0,
                     cleanable_count: 0,
                     skipped_locked_bytes: 0,

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CleanupReview, RuleCleanOutcome } from './api';
 import {
   calculateRecommendedBytes, calculateSelectedBytes, canSelectRule, createCleanupReviewGuard,
-  measureSystemDiskChange, scopeForRule, scopeSelection,
+  ARCHIVE_RULE, measureSystemDiskChange, scopeForRule, scopeSelection, toggleCleanupRule,
 } from './cleanupSelection';
 
 const summary = {
@@ -10,6 +10,18 @@ const summary = {
   overlaps: [{ rule_ids: ['a', 'b', 'c'], cleanable_bytes: 45 }],
 };
 const entries = ['a', 'b', 'c'].map((id) => ({ rule: { id, cleanable_bytes: 100 } }));
+
+it('keeps archive review separate from presets and invalidates the selection on rescan', async () => {
+  const archive = { rule: { id: ARCHIVE_RULE, level: 3, is_system_task: false } };
+  expect(scopeSelection('all', [archive], summary, {})).toEqual(new Set());
+  const ids = toggleCleanupRule(new Set(['clean-088']), ARCHIVE_RULE);
+  expect(ids).toEqual(new Set([ARCHIVE_RULE]));
+  expect(toggleCleanupRule(ids, 'clean-088')).toEqual(new Set(['clean-088']));
+  expect(scopeSelection('all', [archive], { ...summary }, { all: { ids, summary } })).toEqual(new Set());
+  const submit = vi.fn();
+  expect(await createCleanupReviewGuard(vi.fn()).request([ARCHIVE_RULE, 'a'], submit)).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+});
 
 it('deducts shared bytes once for each additional selected rule', () => {
   expect(calculateSelectedBytes(entries.slice(0, 1), summary)).toBe(100);

@@ -459,6 +459,7 @@ fn main() -> Result<()> {
             execute,
             json,
         } => {
+            catalog.validate_cleanup_selection(dism_core::catalog::CleanupScope::All, &rule_ids)?;
             let report = if execute {
                 anyhow::ensure!(
                     io::stdin().is_terminal() && io::stderr().is_terminal(),
@@ -468,21 +469,26 @@ fn main() -> Result<()> {
                     ReviewedCleanup::prepare(&catalog.cleanup_rules, &rule_ids, &sys);
                 anyhow::ensure!(!preview.outcomes.is_empty(), "No matching cleanup rules");
                 let reviewed_at = Instant::now();
+                let archive = plan.requires_archive_ack();
+                let phrase = if archive { "DELETE ARCHIVES" } else { "CLEAN" };
                 {
                     let mut output = io::stderr().lock();
                     write_cleanup_report(&mut output, &preview)?;
-                    write!(output, "Type CLEAN to apply exactly this plan: ")?;
+                    if archive {
+                        writeln!(output, "This permanently deletes session archives and transcripts. They may be the only copies, and cleanup history cannot restore them.")?;
+                    }
+                    write!(output, "Type {phrase} to apply exactly this plan: ")?;
                     output.flush()?;
                 }
                 let mut answer = String::new();
                 io::stdin().read_line(&mut answer)?;
-                anyhow::ensure!(answer.trim() == "CLEAN", "Cleanup cancelled");
+                anyhow::ensure!(answer.trim() == phrase, "Cleanup cancelled");
                 anyhow::ensure!(
                     reviewed_at.elapsed() < CLEANUP_REVIEW_TTL,
                     "Cleanup review expired. Run the review again."
                 );
                 let lease = CleanupLease::try_acquire()?;
-                plan.confirm(&lease)
+                plan.confirm_with_system(&lease, archive)?.0
             } else {
                 execute_cleanup(&catalog.cleanup_rules, &rule_ids, &sys, true)
             };

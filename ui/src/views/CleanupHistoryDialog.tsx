@@ -7,7 +7,7 @@ import {
   ArrowClockwise20Regular, ArrowDownload20Regular, ChevronDown16Regular, ChevronRight16Regular,
   Delete16Regular, Dismiss20Regular, History24Regular,
 } from '@fluentui/react-icons';
-import { api, type CleanupHistory, type CleanupHistoryRecord, type CleanupHistoryRule, type Lang, formatBytes, pickText } from '../api';
+import { api, CleanupHistoryDamage, type CleanupHistory, type CleanupHistoryRecord, type CleanupHistoryRule, type Lang, formatBytes, pickText } from '../api';
 import { type HistoryDays, cleanupDelta, cleanupTime, downloadCleanupHistory, summarizeCleanupHistory } from '../cleanupHistory';
 import { CleanupHistoryInsights } from './CleanupHistoryInsights';
 import './cleanupHistory.css';
@@ -107,7 +107,26 @@ export function CleanupHistoryDialog(props: Props) {
   return props.open ? <HistorySession {...props} /> : null;
 }
 
-type Deletion = CleanupHistoryRecord | 'all';
+type Deletion = CleanupHistoryRecord | 'all' | { fingerprint: string };
+
+export function HistoryFailure({ error, busy, lang, reload, onReset }: {
+  error: unknown; busy: boolean; lang: Lang; reload: () => void; onReset: (fingerprint: string) => void;
+}) {
+  const zh = lang === 'zh';
+  const damage = error instanceof CleanupHistoryDamage ? error : null;
+  return <MessageBar intent="error">
+    <MessageBarBody>
+      {damage
+        ? (zh ? '本机清理历史已损坏。可先重新读取，仍无法读取时可重置历史。'
+          : 'Local cleanup history is damaged. Try reloading before resetting it.')
+        : String(error)}
+      {' '}<Button size="small" disabled={busy} onClick={reload}>{zh ? '重新读取' : 'Reload'}</Button>
+      {damage && <> <Button size="small" disabled={busy} onClick={() => onReset(damage.fingerprint)}>
+        {zh ? '重置损坏的历史' : 'Reset damaged history'}
+      </Button></>}
+    </MessageBarBody>
+  </MessageBar>;
+}
 
 function HistorySession({ lang, onClose, onChange }: Props) {
   const zh = lang === 'zh';
@@ -115,7 +134,7 @@ function HistorySession({ lang, onClose, onChange }: Props) {
   const [days, setDays] = useState<HistoryDays>(30);
   const [pending, setPending] = useState<Deletion | null>(null);
   const [busy, setBusy] = useState<'loading' | 'saving' | null>('loading');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<unknown>();
   const [revision, setRevision] = useState(0);
   const notify = useRef(onChange);
   useEffect(() => { notify.current = onChange; }, [onChange]);
@@ -127,26 +146,32 @@ function HistorySession({ lang, onClose, onChange }: Props) {
         setHistory(data);
         notify.current?.(data);
       }
-    }, (e: unknown) => { if (live) setError(String(e)); })
+    }, (e: unknown) => {
+      if (live) {
+        setHistory(undefined);
+        setError(e);
+      }
+    })
       .finally(() => { if (live) setBusy(null); });
     return () => { live = false; };
   }, [revision]);
 
   const refresh = () => {
     setBusy('loading');
-    setError('');
+    setError(undefined);
     setRevision((n) => n + 1);
   };
   const save = async (request: () => Promise<CleanupHistory>) => {
     if (busy) return;
-    setError('');
+    setError(undefined);
     setBusy('saving');
     try {
       const data = await request();
       setHistory(data);
       notify.current?.(data);
     } catch (e) {
-      setError(String(e));
+      if (e instanceof CleanupHistoryDamage) setHistory(undefined);
+      setError(e);
     } finally {
       setBusy(null);
       setPending(null);
@@ -166,6 +191,12 @@ function HistorySession({ lang, onClose, onChange }: Props) {
   const closeLabel = zh ? '关闭' : 'Close';
   const reloadLabel = zh ? '刷新' : 'Refresh';
   const clearLabel = zh ? '清空历史' : 'Clear history';
+  const resetting = pending && pending !== 'all' && 'fingerprint' in pending;
+  const confirmDeletion = (target: Deletion) => {
+    if (target === 'all') return api.clearCleanupHistory();
+    if ('fingerprint' in target) return api.resetDamagedCleanupHistory(target.fingerprint);
+    return api.deleteCleanupHistory(target.id);
+  };
   return <Dialog open onOpenChange={(_, d) => { if (!d.open && !pending && busy !== 'saving') onClose(); }}>
     <DialogSurface className="dn-dialog ch-surface" style={{ width: 'min(1020px, 96vw)', maxWidth: '96vw', maxHeight: '94vh' }}>
       <DialogBody style={{ maxHeight: 'calc(94vh - 50px)' }}>
@@ -175,9 +206,8 @@ function HistorySession({ lang, onClose, onChange }: Props) {
         </DialogTitle>
         <DialogContent>
           <div className="ch-stack">
-            {error && <MessageBar intent="error"><MessageBarBody>{error} <Button size="small" disabled={!!busy} onClick={refresh}>
-              {zh ? '重新读取' : 'Reload'}
-            </Button></MessageBarBody></MessageBar>}
+            {error !== undefined && <HistoryFailure error={error} busy={!!busy} lang={lang}
+              reload={refresh} onReset={(fingerprint) => setPending({ fingerprint })} />}
             {!history && busy && <Spinner label={zh ? '正在读取清理历史…' : 'Loading cleanup history…'} />}
             {history && summary && <>
               <div className="ch-inline ch-split">
@@ -239,11 +269,16 @@ function HistorySession({ lang, onClose, onChange }: Props) {
       {pending && <Dialog open onOpenChange={(_, d) => { if (!d.open && !busy) setPending(null); }}>
         <DialogSurface className="dn-dialog">
           <DialogBody>
-            <DialogTitle>{pending === 'all'
+            <DialogTitle>{resetting
+              ? (zh ? '重置损坏的清理历史？' : 'Reset damaged cleanup history?')
+              : pending === 'all'
               ? (zh ? '清空所有清理历史？' : 'Clear all cleanup history?')
               : (zh ? '删除这条清理记录？' : 'Delete this cleanup record?')}</DialogTitle>
             <DialogContent>
-              {pending === 'all'
+              {resetting
+                ? (zh ? '将永久清除损坏文件中的所有清理记录、空间趋势和缓存观测。若原记录开关无法读取，将默认暂停记录。'
+                  : 'All runs, trends and cache observations in the damaged history will be lost. Recording will pause if the previous setting is unreadable.')
+                : pending === 'all'
                 ? (zh ? '将删除所有日期的清理记录、空间趋势和缓存再增长数据，包括当前筛选范围以外的记录。'
                   : 'Removes all cleanup records, trends and cache observations, even outside the selected period.')
                 : (zh ? `将删除 ${cleanupTime(pending.recorded_at, lang)} 的清理记录和关联的测量数据。`
@@ -254,8 +289,8 @@ function HistorySession({ lang, onClose, onChange }: Props) {
             <DialogActions>
               <Button disabled={!!busy} onClick={() => setPending(null)}>{zh ? '取消' : 'Cancel'}</Button>
               <Button disabled={!!busy} icon={busy ? <Spinner size="tiny" /> : <Delete16Regular />}
-                onClick={() => void save(() => pending === 'all' ? api.clearCleanupHistory() : api.deleteCleanupHistory(pending.id))}>
-                {pending === 'all' ? clearLabel : (zh ? '删除记录' : 'Delete record')}
+                onClick={() => void save(() => confirmDeletion(pending))}>
+                {resetting ? (zh ? '确认重置' : 'Confirm reset') : pending === 'all' ? clearLabel : (zh ? '删除记录' : 'Delete record')}
               </Button>
             </DialogActions>
           </DialogBody>

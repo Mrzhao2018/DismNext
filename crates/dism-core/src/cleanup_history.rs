@@ -1,6 +1,6 @@
 //! Per-account cleanup receipts. The persisted schema deliberately excludes
 //! paths, raw errors, rule text and caller-defined identifiers.
-use crate::catalog::{parse_embedded_catalog, CleanupRule, LocalizedText};
+use crate::catalog::{parse_embedded_catalog, Action, CleanupRule, LocalizedText};
 use crate::cleaner::{
     CleanupActionTotals, CleanupExecutionReport, CleanupScanResult, RuleCleanOutcome,
 };
@@ -15,6 +15,7 @@ use std::sync::{
 };
 
 mod store;
+pub use store::HistoryDamage;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +42,7 @@ fn valid_id(id: &str) -> bool {
 struct KnownRule {
     name: LocalizedText,
     cache: bool,
+    legacy_comparable: bool,
     encoded: serde_json::Value,
 }
 
@@ -56,11 +58,29 @@ fn known() -> &'static HashMap<String, KnownRule> {
             .filter_map(|rule| {
                 let encoded = serde_json::to_value(&rule).ok()?;
                 let cache = rule.group.zh.contains("缓存");
+                // v2.10.0 sampled only eligible files. The Codex rule also
+                // changed its scope to exclude backups in v2.10.1.
+                let legacy_comparable = rule.id != "clean-088"
+                    && !rule
+                        .scans
+                        .iter()
+                        .flat_map(|scan| &scan.actions)
+                        .any(|action| {
+                            matches!(
+                                action,
+                                Action::DeveloperCache { .. }
+                                    | Action::General {
+                                        min_age_days: Some(_),
+                                        ..
+                                    }
+                            )
+                        });
                 Some((
                     rule.id,
                     KnownRule {
                         name: rule.name,
                         cache,
+                        legacy_comparable,
                         encoded,
                     },
                 ))
@@ -89,6 +109,22 @@ fn display_name(id: Option<&str>) -> LocalizedText {
 struct Point {
     at: Time,
     bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cleanable_bytes: Option<u64>,
+}
+
+impl Point {
+    fn comparable(&self, id: &str) -> bool {
+        known()
+            .get(id)
+            .is_some_and(|r| r.cache && (self.cleanable_bytes.is_some() || r.legacy_comparable))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Measurement {
+    matched_bytes: u64,
+    cleanable_bytes: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,6 +143,8 @@ struct Rule {
     baseline: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest: Option<Point>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    observation_closed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -253,6 +291,7 @@ impl Estimate {
                 actions: row.actions.clone(),
                 baseline: None,
                 latest: None,
+                observation_closed: false,
             })
             .collect();
         Some(Record {
@@ -328,32 +367,48 @@ impl State {
         if !self.enabled || self.resumed_at.is_some_and(|t| record.recorded_at < t) {
             return None;
         }
-        // A later cleanup resets the comparison for that rule. Deleting the
-        // new receipt must not resurrect an old, no longer comparable pair.
+        Self::close_earlier_periods(&record, &mut self.records);
+        self.records.insert(0, record);
+        self.records.truncate(KEEP);
+        Some(true)
+    }
+
+    fn close_earlier_periods(record: &Record, earlier: &mut [Record]) {
         let reset: HashSet<_> = record
             .rules
             .iter()
             .filter(|r| r.deleted_files > 0)
             .filter_map(|r| r.id.as_deref())
             .collect();
-        for old in self
-            .records
-            .iter_mut()
-            .filter(|r| r.is_admin == record.is_admin)
-        {
+        for old in earlier.iter_mut().filter(|r| r.is_admin == record.is_admin) {
             for rule in &mut old.rules {
                 if rule.id.as_deref().is_some_and(|id| reset.contains(id)) {
                     rule.baseline = None;
                     rule.latest = None;
+                    rule.observation_closed = true;
                 }
             }
         }
-        self.records.insert(0, record);
-        self.records.truncate(KEEP);
-        Some(true)
     }
 
-    fn sample(&mut self, sys: &SystemInfo, started: Time, at: Time, values: &HashMap<&str, u64>) {
+    fn remove(&mut self, id: &str) -> Result<()> {
+        let Some(index) = self.records.iter().position(|record| record.id == id) else {
+            anyhow::bail!("Cleanup record not found");
+        };
+        let removed = self.records.remove(index);
+        // Old v2.10.0 histories cleared baselines without marking the
+        // observation period as closed. Close them before the key disappears.
+        Self::close_earlier_periods(&removed, &mut self.records[index..]);
+        Ok(())
+    }
+
+    fn sample(
+        &mut self,
+        sys: &SystemInfo,
+        started: Time,
+        at: Time,
+        values: &HashMap<&str, Measurement>,
+    ) {
         if !self.enabled || started > at || self.resumed_at.is_some_and(|t| started < t) {
             return;
         }
@@ -390,15 +445,24 @@ impl State {
                 };
                 if rule.deleted_files == 0
                     || !seen.insert(id)
+                    || rule.observation_closed
                     || started < record.recorded_at
                     || self.resumed_at.is_some_and(|t| record.recorded_at < t)
                 {
                     continue;
                 }
-                let Some(&bytes) = values.get(id) else {
+                let Some(value) = values.get(id) else {
                     continue;
                 };
-                let point = Point { at, bytes };
+                let point = Point {
+                    at,
+                    bytes: value.matched_bytes,
+                    cleanable_bytes: Some(value.cleanable_bytes),
+                };
+                if rule.baseline.as_ref().is_some_and(|b| !b.comparable(id)) {
+                    rule.baseline = None;
+                    rule.latest = None;
+                }
                 if let Some(prev) = rule.latest.as_ref().or(rule.baseline.as_ref()) {
                     if prev.at < at && prev.at <= started {
                         rule.latest = Some(point)
@@ -434,14 +498,19 @@ impl State {
             let mut names = Vec::with_capacity(rec.rules.len());
             for row in &mut rec.rules {
                 let name = display_name(row.id.as_deref());
+                let ended = std::mem::take(&mut row.observation_closed);
                 if let (Some(id), Some(b), Some(last)) =
                     (&row.id, row.baseline.take(), row.latest.take())
                 {
-                    growth.push(serde_json::json!({
-                        "id":id,"name":name,"is_admin":rec.is_admin,
-                        "cleaned_at":rec.recorded_at,"baseline_at":b.at,"baseline_bytes":b.bytes,
-                        "latest_at":last.at,"latest_bytes":last.bytes
-                    }));
+                    if !ended && b.comparable(id) && last.comparable(id) {
+                        growth.push(serde_json::json!({
+                            "id": id, "name": name, "is_admin": rec.is_admin,
+                            "cleaned_at": rec.recorded_at, "baseline_at": b.at, "baseline_bytes": b.bytes,
+                            "latest_at": last.at, "latest_bytes": last.bytes,
+                            "baseline_cleanable_bytes": b.cleanable_bytes.unwrap_or(b.bytes),
+                            "latest_cleanable_bytes": last.cleanable_bytes.unwrap_or(last.bytes)
+                        }));
+                    }
                 }
                 names.push(name);
             }
@@ -476,14 +545,16 @@ pub fn set_enabled(enabled: bool) -> Result<History> {
 pub fn delete(id: &str) -> Result<History> {
     ensure!(valid_id(id), "Invalid cleanup record ID");
     store::update(|state| {
-        let original = state.records.len();
-        state.records.retain(|r| r.id != id);
-        ensure!(state.records.len() < original, "Cleanup record not found");
+        state.remove(id)?;
         state.clone().view()
     })
 }
 pub fn clear() -> Result<History> {
     store::clear()?.view()
+}
+
+pub fn reset_damaged(fingerprint: &str) -> Result<History> {
+    store::reset_damaged(fingerprint)?.view()
 }
 
 /// Only explicit, completed desktop rule scans contribute observations.
@@ -507,7 +578,14 @@ impl Observation {
             })
             .filter_map(|r| {
                 let id = recognized(indexes.get(r.id.as_str())?)?;
-                known().get(id)?.cache.then_some((id, r.cleanable_bytes))
+                let matched_bytes = r.matched_bytes?;
+                known().get(id)?.cache.then_some((
+                    id,
+                    Measurement {
+                        matched_bytes,
+                        cleanable_bytes: r.cleanable_bytes,
+                    },
+                ))
             })
             .collect();
         store::update(|state| {

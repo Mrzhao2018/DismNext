@@ -32,6 +32,19 @@ struct Document<T> {
     state: T,
 }
 
+/// Only a recognized, fully read snapshot can be offered for explicit recovery.
+#[derive(Debug)]
+pub struct HistoryDamage {
+    pub fingerprint: String,
+}
+
+impl std::fmt::Display for HistoryDamage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Damaged cleanup history")
+    }
+}
+impl std::error::Error for HistoryDamage {}
+
 #[cfg(not(test))]
 fn profile() -> Result<PathBuf> {
     use crate::win_util::normalize_win_path;
@@ -72,7 +85,11 @@ pub(super) fn update<T>(mutate: impl FnOnce(&mut State) -> Result<T>) -> Result<
 }
 
 pub(super) fn clear() -> Result<State> {
-    clear_at(&profile()?)
+    clear_at(&profile()?, None)
+}
+
+pub(super) fn reset_damaged(fingerprint: &str) -> Result<State> {
+    clear_at(&profile()?, Some(fingerprint))
 }
 
 fn verify_file(file: &File) -> Result<()> {
@@ -131,10 +148,28 @@ fn decode(bytes: &[u8]) -> Result<State> {
         bytes.len() as u64 <= MAX_BYTES,
         "Cleanup history is too large"
     );
-    let doc: Document<State> = serde_json::from_slice(bytes)
-        .map_err(|_| anyhow!("Invalid or unsupported cleanup history"))?;
-    doc.state.validate()?;
-    Ok(doc.state)
+    let state = serde_json::from_slice::<Document<State>>(bytes)
+        .map_err(|_| anyhow!("Invalid or unsupported cleanup history"))
+        .and_then(|doc| {
+            doc.state.validate()?;
+            Ok(doc.state)
+        });
+    state.map_err(|error| {
+        // Keep unknown versions, mixed envelopes and unrelated files intact.
+        // A torn write can end mid-document, after our exact version marker.
+        let recognized = match serde_json::from_slice::<Document<serde::de::IgnoredAny>>(bytes) {
+            Ok(_) => true,
+            Err(e) => (e.is_eof() || e.is_syntax()) && bytes.starts_with(PREFIX),
+        };
+        if recognized {
+            HistoryDamage {
+                fingerprint: blake3::hash(bytes).to_hex().to_string(),
+            }
+            .into()
+        } else {
+            error
+        }
+    })
 }
 
 fn encode(state: &State) -> Result<Vec<u8>> {
@@ -176,23 +211,28 @@ fn update_at<T>(root: &Path, mutate: impl FnOnce(&mut State) -> Result<T>) -> Re
     })
 }
 
-fn clear_at(root: &Path) -> Result<State> {
+fn clear_at(root: &Path, recovery: Option<&str>) -> Result<State> {
     commit(root, |raw| {
-        // A malformed record should not make the user's history undeletable.
-        // Refuse to overwrite unrelated files or newer, unknown formats.
-        #[derive(Deserialize)]
-        struct Settings {
-            enabled: bool,
-        }
-        let enabled = if let Some(bytes) = raw {
-            let settings = serde_json::from_slice::<Document<Settings>>(bytes).ok();
-            ensure!(
-                settings.is_some() || bytes.starts_with(PREFIX),
-                "Unknown history format"
-            );
-            settings.is_some_and(|doc| doc.state.enabled)
-        } else {
-            State::default().enabled
+        // The user approved one damaged snapshot. Recheck both its condition
+        // and contents under the writer lock before replacing anything.
+        let enabled = match recovery {
+            Some(expected) => {
+                let bytes = raw.ok_or_else(|| anyhow!("Cleanup history disappeared"))?;
+                ensure!(
+                    decode(bytes).is_err_and(|e| e
+                        .downcast_ref::<HistoryDamage>()
+                        .is_some_and(|d| d.fingerprint == expected)),
+                    "Cleanup history changed. Reload before trying again."
+                );
+                #[derive(Deserialize)]
+                struct Settings {
+                    enabled: bool,
+                }
+                // If the old setting cannot be read, fail closed.
+                serde_json::from_slice::<Document<Settings>>(bytes)
+                    .is_ok_and(|doc| doc.state.enabled)
+            }
+            None => raw.map(decode).transpose()?.unwrap_or_default().enabled,
         };
         let state = State {
             enabled,
@@ -350,7 +390,7 @@ mod tests {
         assert!(!read_at(&f.0)?.enabled);
         let before = TargetStamp::read(&File::open(f.path())?, false)?;
         update_at(&f.0, |_| Ok(()))?;
-        assert!(!clear_at(&f.0)?.enabled);
+        assert!(!clear_at(&f.0, None)?.enabled);
         assert!(before == TargetStamp::read(&File::open(f.path())?, false)?);
         assert!(update_at::<()>(&f.0, |s| {
             s.enabled = true;
@@ -360,35 +400,73 @@ mod tests {
         assert!(!read_at(&f.0)?.enabled);
         flip(&f.0)?;
         assert!(read_at(&f.0)?.enabled);
-        let cutoff = clear_at(&f.0)?.resumed_at;
+        let cutoff = clear_at(&f.0, None)?.resumed_at;
         assert!(cutoff.is_some());
         assert_eq!(read_at(&f.0)?.resumed_at, cutoff);
         Ok(())
     }
 
     #[test]
-    fn only_explicit_clear_can_reset_a_damaged_known_format() -> Result<()> {
+    fn reset_requires_the_exact_damaged_snapshot_and_preserves_the_setting() -> Result<()> {
         let f = Fixture::new();
         flip(&f.0)?;
-        let mut bytes = fs::read(f.path())?;
-        bytes.pop();
-        fs::write(f.path(), &bytes)?;
-        assert!(read_at(&f.0).is_err());
+        let original = fs::read(f.path())?;
+        let torn = &original[..original.len() - 1];
+        fs::write(f.path(), torn)?;
+        let damage = read_at(&f.0).unwrap_err().downcast::<HistoryDamage>()?;
+        let approved = Some(damage.fingerprint.as_str());
+        assert!(clear_at(&f.0, None).is_err());
+        assert!(clear_at(&f.0, Some("wrong")).is_err());
         assert!(flip(&f.0).is_err());
-        assert_eq!(fs::read(f.path())?, bytes);
-        assert!(!clear_at(&f.0)?.enabled);
+        assert_eq!(fs::read(f.path())?, torn);
+        fs::write(f.path(), &original)?;
+        assert!(clear_at(&f.0, approved).is_err());
+        assert_eq!(fs::read(f.path())?, original);
+        fs::write(f.path(), torn)?;
+        assert!(!clear_at(&f.0, approved)?.enabled);
         assert!(!read_at(&f.0)?.enabled);
+        for enabled in [true, false] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "DismNext.cleanup-history.v1": {"enabled":enabled, "records":null}
+            }))?;
+            fs::write(f.path(), &bytes)?;
+            assert!(clear_at(&f.0, approved).is_err());
+            assert_eq!(fs::read(f.path())?, bytes);
+            let fresh = read_at(&f.0).unwrap_err().downcast::<HistoryDamage>()?;
+            let restored = clear_at(&f.0, Some(&fresh.fingerprint))?;
+            assert_eq!(restored.enabled, enabled);
+            assert_eq!(restored.resumed_at.is_some(), enabled);
+            assert!(restored.records.is_empty() && restored.samples.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_reads_unknown_versions_and_unrelated_files_are_never_reset() -> Result<()> {
+        let f = Fixture::new();
+        flip(&f.0)?;
         OpenOptions::new()
             .write(true)
             .open(f.path())?
             .set_len(MAX_BYTES + 1)?;
-        assert!(read_at(&f.0).is_err());
+        assert!(!read_at(&f.0).unwrap_err().is::<HistoryDamage>());
         assert!(flip(&f.0).is_err());
+        assert!(clear_at(&f.0, None).is_err());
+        assert!(clear_at(&f.0, Some("unknown")).is_err());
         assert_eq!(fs::metadata(f.path())?.len(), MAX_BYTES + 1);
-        assert!(!clear_at(&f.0)?.enabled);
-        fs::write(f.path(), "unrelated content")?;
-        assert!(clear_at(&f.0).is_err());
-        assert_eq!(fs::read(f.path())?, b"unrelated content");
+        for content in [
+            "unrelated content",
+            r#"{"DismNext.cleanup-history.v2":{"enabled":false}}"#,
+            r#"{"DismNext.cleanup-history.v1":{},"other":true}"#,
+            r#"{"DismNext.cleanup-history.v2":{"#,
+        ] {
+            fs::write(f.path(), content)?;
+            assert!(!read_at(&f.0).unwrap_err().is::<HistoryDamage>());
+            assert!(clear_at(&f.0, None).is_err());
+            let fingerprint = blake3::hash(content.as_bytes()).to_hex().to_string();
+            assert!(clear_at(&f.0, Some(&fingerprint)).is_err());
+            assert_eq!(fs::read(f.path())?, content.as_bytes());
+        }
         Ok(())
     }
 
@@ -439,7 +517,7 @@ mod tests {
         fs::hard_link(f.path(), &alias)?;
         assert!(read_at(&f.0).is_err());
         assert!(flip(&f.0).is_err());
-        assert!(clear_at(&f.0).is_err());
+        assert!(clear_at(&f.0, None).is_err());
         fs::remove_file(&alias)?;
         fs::remove_file(f.path())?;
         fs::remove_dir(f.0.join(DIRECTORY))?;
@@ -448,7 +526,7 @@ mod tests {
         if std::os::windows::fs::symlink_dir(&outside, f.0.join(DIRECTORY)).is_ok() {
             assert!(read_at(&f.0).is_err());
             assert!(flip(&f.0).is_err());
-            assert!(clear_at(&f.0).is_err());
+            assert!(clear_at(&f.0, None).is_err());
             assert!(!outside.join(SNAPSHOT).exists());
             fs::remove_dir(f.0.join(DIRECTORY))?;
         }

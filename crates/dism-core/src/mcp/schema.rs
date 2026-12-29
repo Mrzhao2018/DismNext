@@ -69,7 +69,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "dismnext_review_cleanup",
-            "description": "Capture targets for a cleanup review and return a five-minute plan ID with the expected effects. Present the report to the user and request explicit confirmation.",
+            "description": "Capture targets for a cleanup review and return a five-minute plan ID with the expected effects. Present the report to the user and request explicit confirmation. Review session archives (clean-092) alone. If requires_archive_ack is true, explain that transcripts may be the only copy and request explicit confirmation of permanent loss.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "rule_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 } },
@@ -82,7 +82,13 @@ pub fn tool_definitions() -> Vec<Value> {
             "description": "Apply exactly the reviewed targets using a single-use plan ID. Call only after the user explicitly confirms the corresponding cleanup report.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "plan_id": { "type": "string" } },
+                "properties": {
+                    "plan_id": { "type": "string" },
+                    "acknowledge_archive_loss": {
+                        "type": "boolean",
+                        "description": "Only set true when the user explicitly agrees to permanently delete the reviewed archives and transcripts. Required for plans with requires_archive_ack."
+                    }
+                },
                 "required": ["plan_id"],
                 "additionalProperties": false
             }

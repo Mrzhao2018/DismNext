@@ -6122,8 +6122,8 @@
         "en": "AI & Agent Cache"
       },
       "description": {
-        "zh": "清理 OpenAI Codex CLI / 客户端在 .codex 目录下产生的 .tmp 临时沙箱文件、cache 缓存目录及原子写入残留的 *.tmp-* 临时文件，严格保留 auth.json、config.toml、AGENTS.md、Skills、插件与活跃会话数据库。",
-        "en": "Clears OpenAI Codex .tmp sandbox files, cache directory, and orphaned *.tmp-* state files under %USERPROFILE%\\.codex while preserving auth.json, config.toml, AGENTS.md, skills, plugins, and active session databases."
+        "zh": "仅处理 .codex 下 .tmp、tmp、cache 中的文件和顶层 *.tmp-* 残留，须至少 7 天未修改。保留 .bak 和 .backup 备份、配置、会话和硬链接文件。",
+        "en": "Only files in .codex\\.tmp, tmp and cache and top-level *.tmp-* leftovers unchanged for at least 7 days are eligible. Preserves .bak and .backup files, settings, sessions and hard-linked files."
       },
       "warning": null,
       "level": 2,
@@ -6146,7 +6146,8 @@
             {
               "type": "General",
               "root_path": "%USERPROFILE%\\.codex\\.tmp",
-              "flags": "Directory|File",
+              "flags": "File",
+              "min_age_days": 7,
               "id": null,
               "queries": [],
               "excluded": []
@@ -6154,7 +6155,8 @@
             {
               "type": "General",
               "root_path": "%USERPROFILE%\\.codex\\tmp",
-              "flags": "Directory|File",
+              "flags": "File",
+              "min_age_days": 7,
               "id": null,
               "queries": [],
               "excluded": []
@@ -6162,7 +6164,8 @@
             {
               "type": "General",
               "root_path": "%USERPROFILE%\\.codex\\cache",
-              "flags": "Directory|File",
+              "flags": "File",
+              "min_age_days": 7,
               "id": null,
               "queries": [],
               "excluded": []
@@ -6171,11 +6174,10 @@
               "type": "General",
               "root_path": "%USERPROFILE%\\.codex",
               "flags": "File",
+              "min_age_days": 7,
               "id": null,
               "queries": [
-                "*.tmp-*",
-                "..codex-global-state.json*.tmp-*",
-                "*.bak"
+                "*.tmp-*"
               ],
               "excluded": []
             }
@@ -6707,20 +6709,20 @@
     {
       "id": "clean-092",
       "name": {
-        "zh": "Claude Code 与 Codex 历史归档会话副本",
-        "en": "Claude Code & Codex Archived Session Transcripts"
+        "zh": "Codex 已归档会话与 Claude Code 对话记录",
+        "en": "Codex archives and Claude Code transcripts"
       },
       "group": {
-        "zh": "AI 与智能体缓存",
-        "en": "AI & Agent Cache"
+        "zh": "会话归档与文件历史",
+        "en": "Session archives and file history"
       },
       "description": {
-        "zh": "清理 Codex 已归档的旧会话目录（.codex\\archived_sessions）以及 Claude Code 的历史会话转录日志（.claude\\transcripts 与 file-history），可释放数百 MB 空间。",
-        "en": "Clears archived historical session files under .codex\\archived_sessions and .claude\\transcripts / file-history."
+        "zh": "仅列出 .codex\\archived_sessions 与 .claude\\transcripts 顶层的 JSONL 对话记录。保留 Claude Code 的 file-history 还原数据。请单独选择并核对记录。",
+        "en": "Only top-level JSONL transcripts in .codex\\archived_sessions and .claude\\transcripts are listed. Claude Code file-history recovery data is preserved. Select and review this rule separately."
       },
       "warning": {
-        "zh": "清理后已归档的早期历史对话记录将无法回溯（当前活跃会话、配置、MCP 与 Skills 不受影响）。",
-        "en": "Archived past session transcripts will be removed (active sessions, configs, MCP servers, and skills are unaffected)."
+        "zh": "将永久删除对话记录，可能包含唯一副本。删除后无法从回收站或清理历史恢复。请先备份需要保留的对话。",
+        "en": "Permanently deletes transcripts that may be the only copy. Neither the Recycle Bin nor cleanup history can restore them. Back up conversations you need first."
       },
       "level": 1,
       "work": null,
@@ -6752,25 +6754,17 @@
             {
               "type": "General",
               "root_path": "%USERPROFILE%\\.codex\\archived_sessions",
-              "flags": "Directory|File",
+              "flags": "File",
               "id": null,
-              "queries": [],
+              "queries": ["*.jsonl"],
               "excluded": []
             },
             {
               "type": "General",
               "root_path": "%USERPROFILE%\\.claude\\transcripts",
-              "flags": "Directory|File",
+              "flags": "File",
               "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%USERPROFILE%\\.claude\\file-history",
-              "flags": "Directory|File",
-              "id": null,
-              "queries": [],
+              "queries": ["*.jsonl"],
               "excluded": []
             }
           ],

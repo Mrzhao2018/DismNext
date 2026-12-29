@@ -412,6 +412,15 @@ fn handle_request(mut req: Request, state: &Arc<AppState>) {
         match result {
             Ok(json_val) => respond_json(req, StatusCode(200), &json_val, state, origin),
             Err(err) => {
+                if let Some(damage) =
+                    err.downcast_ref::<dism_core::cleanup_history::HistoryDamage>()
+                {
+                    let body = serde_json::json!({
+                        "error": err.to_string(),
+                        "history_recovery": damage.fingerprint,
+                    });
+                    return respond_json(req, StatusCode(422), &body, state, origin);
+                }
                 let code = if err.is::<HttpBodyTooLarge>() {
                     413
                 } else if err.is::<ScanBusy>()

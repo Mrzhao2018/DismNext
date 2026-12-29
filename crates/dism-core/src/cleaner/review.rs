@@ -118,7 +118,7 @@ impl ReviewedCleanup {
             }
             let is_driver = matches!(target.action, CleanupAction::RemoveDriver(_));
             let access = if is_driver { 0 } else { DELETE };
-            match capture_stamp(&target.target, false, access) {
+            match capture_stamp(&target.target, false, access, &outcome.id) {
                 Ok(stamp) => {
                     if !is_driver {
                         target.size = stamp.file_size().unwrap();
@@ -129,7 +129,7 @@ impl ReviewedCleanup {
             }
         }
         for (owner, directory) in directories {
-            match capture_stamp(&directory, true, DELETE) {
+            match capture_stamp(&directory, true, DELETE, &outcomes[owner].id) {
                 Ok(stamp) => reviewed_dirs.push((owner, directory, stamp)),
                 Err(error) => record_check_error(&mut outcomes[owner], &directory.path, error),
             }
@@ -153,12 +153,42 @@ impl ReviewedCleanup {
     }
 
     pub fn confirm(self, lease: &super::CleanupLease) -> CleanupExecutionReport {
-        self.confirm_with_system(lease).0
+        if let Err(e) = self.validate_consent(false) {
+            return self.blocked(e);
+        }
+        self.run_confirmed(lease).0
+    }
+
+    pub fn requires_archive_ack(&self) -> bool {
+        self.outcomes
+            .iter()
+            .any(|row| row.id == crate::catalog::ARCHIVE_RULE_ID)
+    }
+
+    fn validate_consent(&self, acknowledge_archive_loss: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.requires_archive_ack() || (self.outcomes.len() == 1 && acknowledge_archive_loss),
+            "会话归档须单独核对并明确确认永久删除。 / Review archives separately and explicitly acknowledge permanent transcript loss."
+        );
+        Ok(())
+    }
+
+    pub fn confirm_with_system(
+        self,
+        lease: &super::CleanupLease,
+        acknowledge_archive_loss: bool,
+    ) -> anyhow::Result<(
+        CleanupExecutionReport,
+        crate::sysinfo::DiskStats,
+        SystemInfo,
+    )> {
+        self.validate_consent(acknowledge_archive_loss)?;
+        Ok(self.run_confirmed(lease))
     }
 
     /// Measure inside the lease, after any native prompt. The immediate
     /// report and the saved entry must share the exact same disk samples.
-    pub fn confirm_with_system(
+    fn run_confirmed(
         mut self,
         _lease: &super::CleanupLease,
     ) -> (
@@ -296,18 +326,30 @@ impl ReviewedCleanup {
     }
 }
 
-fn ensure_outside_installer(path: &Path) -> io::Result<()> {
+fn ensure_allowed_path(path: &Path, rule_id: &str) -> io::Result<()> {
     // Resolve aliases (including DOS short names) before granting any action.
-    if TargetKey::file(&path.canonicalize()?).in_installer_cache() {
+    let key = TargetKey::file(&path.canonicalize()?);
+    if key.in_installer_cache() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Windows Installer cache is read-only",
         ));
     }
+    if !super::session_data::allows(&key, rule_id == crate::catalog::ARCHIVE_RULE_ID) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Protected session or backup data",
+        ));
+    }
     Ok(())
 }
 
-fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Result<TargetStamp> {
+fn capture_stamp(
+    target: &CleanupPath,
+    directory: bool,
+    access: u32,
+    rule_id: &str,
+) -> io::Result<TargetStamp> {
     let path = &target.path;
     if !is_local_drive_path(path) || has_reparse_point_in_ancestors(path, false) {
         return Err(io::Error::new(
@@ -315,7 +357,7 @@ fn capture_stamp(target: &CleanupPath, directory: bool, access: u32) -> io::Resu
             "Unsafe cleanup target path",
         ));
     }
-    ensure_outside_installer(path)?;
+    ensure_allowed_path(path, rule_id)?;
     let installer_stamp = match &target.version_guard {
         Some(guard) => guard.verified_installer(path)?,
         None => None,
@@ -356,7 +398,7 @@ fn verify_target(
             .parent()
             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
         let _parents = pin_directory(parent, false)?;
-        ensure_outside_installer(path)?;
+        ensure_allowed_path(path, &outcome.id)?;
         let file = open_for_verification(path, directory, access, sharing)?;
         let actual = TargetStamp::read(&file, directory)?;
         Ok((file, &actual == expected))

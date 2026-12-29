@@ -29,6 +29,15 @@ const sample = (day: number, hour: number, free_bytes: number, root = 'C:\\') =>
 const history: CleanupHistory = { enabled: true, records: [receipt], samples: [], growth: [growth] };
 
 describe('cleanup history analytics', () => {
+  it('does not report growth just because more of the same data reached the age limit', () => {
+    const ageOnly = { ...growth, latest_bytes: 20, baseline_cleanable_bytes: 0, latest_cleanable_bytes: 20 };
+    expect(summarizeCleanupHistory({ ...history, growth: [ageOnly] }, 7, now).growth).toEqual([]);
+    const changed = { ...ageOnly, latest_bytes: 24, latest_cleanable_bytes: 13 };
+    const stats = summarizeCleanupHistory({ ...history, growth: [changed] }, 7, now);
+    expect(stats.growth[0].delta).toBe(4);
+    expect(cleanupHistoryReport(stats, 'zh', 'md')).toContain('13 B');
+  });
+
   it('uses local calendar days across year boundaries, excludes future rows and preserves input order', () => {
     const rows = [-3, -2, -26, -25, 4, 5].map((day) => ({ ...receipt, recorded_at: date(day) }));
     const summary = { ...history, records: [...rows, { ...receipt, recorded_at: 'invalid' }] };

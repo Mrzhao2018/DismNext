@@ -1,6 +1,7 @@
 use crate::catalog::{Action, CleanupRule, CleanupScan, LocalizedText};
 use crate::evaluator::{
-    eval_condition, expand_expression, resolve_wildcard_roots_until, wildcard_match_ci,
+    eval_condition, expand_expression, resolve_wildcard_roots_checked,
+    resolve_wildcard_roots_until, wildcard_match_ci,
 };
 use crate::file_stamp::{open_for_verification, single_link};
 use crate::scan_progress::{ScanPhase, ScanProgress};
@@ -34,6 +35,7 @@ mod lease;
 mod package_versions;
 mod powertoys;
 mod review;
+mod session_data;
 mod versions;
 use custom_procs::handle_custom_proc;
 pub use custom_procs::{is_deferred_system_task_proc, scan_custom_proc_name};
@@ -72,6 +74,10 @@ pub struct CleanupScanResult {
     pub is_system_task: bool,
     pub system_task_proc: Option<String>,
     pub system_task_hint: Option<LocalizedText>,
+    /// Logical size matching this rule before its age cutoff. A partial
+    /// observation is unknown and must not be used as a growth baseline.
+    #[serde(default)]
+    pub matched_bytes: Option<u64>,
     pub cleanable_bytes: u64,
     pub cleanable_count: usize,
     pub skipped_locked_bytes: u64,
@@ -359,6 +365,7 @@ pub struct CleanupTargetTotals {
 struct CollectedFiles<'a> {
     preview_only: bool,
     custom_rule: bool,
+    archive_rule: bool,
     require_single_link: bool,
     index: Option<(&'a ScanIndex<'a>, usize)>,
     targets: Vec<(TargetKey, CleanupPath, PreviewFile)>,
@@ -369,9 +376,32 @@ struct CollectedFiles<'a> {
     ready: CleanupTargetTotals,
     locked: CleanupTargetTotals,
     protected: CleanupTargetTotals,
+    incomplete: bool,
+    deferred: HashMap<TargetKey, u64>,
 }
 
 impl CollectedFiles<'_> {
+    fn matching_roots(&mut self, pattern: &str, drives: &[String]) -> Vec<PathBuf> {
+        let mut partial = false;
+        let roots =
+            resolve_wildcard_roots_checked(pattern, drives, &|| self.cancelled(), &mut partial);
+        self.incomplete |= partial;
+        roots
+    }
+
+    fn matched_bytes(&self) -> Option<u64> {
+        if self.incomplete
+            || self.cancelled()
+            || self.locked.count != 0
+            || self.protected.count != 0
+        {
+            return None;
+        }
+        self.deferred
+            .values()
+            .try_fold(self.ready.bytes, |sum, &size| sum.checked_add(size))
+    }
+
     fn cancelled(&self) -> bool {
         self.index
             .and_then(|(index, _)| index.progress)
@@ -566,6 +596,7 @@ fn scan_rule_with_budget(
         is_system_task: collected.is_system_task,
         system_task_proc: collected.system_task_proc,
         system_task_hint: collected.system_task_hint,
+        matched_bytes: collected.files.matched_bytes(),
         cleanable_bytes: collected.files.ready.bytes,
         cleanable_count: collected.files.ready.count,
         skipped_locked_bytes: collected.files.locked.bytes,
@@ -768,7 +799,7 @@ fn plan_cleanup(
         if include_dirs {
             for dir in collected.removable_dirs {
                 let key = TargetKey::file(&dir.path);
-                if key.in_installer_cache() {
+                if key.in_installer_cache() || !session_data::allows(&key, false) {
                     continue;
                 }
                 match by_dir.entry(key) {
@@ -802,6 +833,7 @@ fn empty_result(rule: &CleanupRule, applicable: bool) -> CleanupScanResult {
         is_system_task: false,
         system_task_proc: None,
         system_task_hint: None,
+        matched_bytes: None,
         cleanable_bytes: 0,
         cleanable_count: 0,
         skipped_locked_bytes: 0,
@@ -828,6 +860,9 @@ fn is_installer_inventory(rule: &CleanupRule) -> bool {
 }
 
 fn select_active_scan<'a>(rule: &'a CleanupRule, sys: &SystemInfo) -> Option<&'a CleanupScan> {
+    if !session_data::valid_rule(rule) {
+        return None;
+    }
     // A legacy catalog can contain direct deletion actions for $PatchCache$.
     // Never execute alternate or mixed file actions as an inventory rule.
     if is_installer_inventory(rule)
@@ -867,7 +902,10 @@ fn collect_scan_targets<'a>(
     let mut files = CollectedFiles {
         preview_only,
         custom_rule: rule.source == "custom",
-        require_single_link: rule.source == "app-cache" || rule.id == SQUIRREL_LOG_RULE,
+        archive_rule: rule.id == crate::catalog::ARCHIVE_RULE_ID,
+        require_single_link: rule.source == "app-cache"
+            || rule.id == SQUIRREL_LOG_RULE
+            || session_data::is_sensitive(rule),
         index,
         ..CollectedFiles::default()
     };
@@ -897,6 +935,7 @@ fn collect_scan_targets<'a>(
             }
             Action::DeveloperCache { tool } => {
                 let Some(cutoff) = scan_time.checked_sub(Duration::from_secs(7 * 86_400)) else {
+                    files.incomplete = true;
                     continue;
                 };
                 files.modified_before = Some(cutoff);
@@ -926,6 +965,7 @@ fn collect_scan_targets<'a>(
                         let Some(cutoff) =
                             scan_time.checked_sub(Duration::from_secs(u64::from(*days) * 86_400))
                         else {
+                            files.incomplete = true;
                             continue;
                         };
                         Some(cutoff)
@@ -1011,6 +1051,7 @@ fn collect_general_action(
     probe_budget: &mut usize,
 ) {
     let Some(expanded_root) = expand_expression(root_path, None) else {
+        files.incomplete = true;
         return;
     };
 
@@ -1023,6 +1064,7 @@ fn collect_general_action(
                 .components()
                 .any(|part| part == Component::ParentDir))
     {
+        files.incomplete = true;
         return;
     }
     let protected_check = files.custom_rule || is_hkcu_dynamic_root(root_path);
@@ -1041,24 +1083,27 @@ fn collect_general_action(
             (expanded_root, queries.to_vec())
         };
 
-    let roots =
-        resolve_wildcard_roots_until(&effective_root, &sys.fixed_drives, &|| files.cancelled());
+    let roots = files.matching_roots(&effective_root, &sys.fixed_drives);
     for root_dir in roots {
         if files.cancelled() {
             return;
         }
         if has_reparse_point_in_ancestors(&root_dir, true) {
+            files.incomplete = true;
             continue;
         }
         let Ok(root_meta) = std::fs::symlink_metadata(&root_dir) else {
+            files.incomplete = true;
             continue;
         };
         if root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
             || (files.require_single_link && !root_meta.is_dir())
         {
+            files.incomplete = true;
             continue;
         }
         let resolved = root_dir.canonicalize();
+        files.incomplete |= resolved.is_err();
         if resolved
             .as_ref()
             .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
@@ -1082,6 +1127,7 @@ fn collect_general_action(
             .map(|ex| expand_expression(ex, Some(&root_str)))
             .collect::<Option<Vec<_>>>()
         else {
+            files.incomplete = true;
             continue;
         };
         expanded_exclusions.retain(|path| !path.trim().is_empty());
@@ -1121,10 +1167,7 @@ fn collect_general_action(
                     root_str.trim_end_matches('\\'),
                     q_norm.trim_start_matches('\\')
                 );
-                let matched_roots =
-                    resolve_wildcard_roots_until(&pattern, &sys.fixed_drives, &|| {
-                        files.cancelled()
-                    });
+                let matched_roots = files.matching_roots(&pattern, &sys.fixed_drives);
                 for target in matched_roots {
                     if files.cancelled() {
                         return;
@@ -1133,9 +1176,11 @@ fn collect_general_action(
                         continue;
                     }
                     if has_reparse_point_in_ancestors(&target, true) {
+                        files.incomplete = true;
                         continue;
                     }
                     let resolved = target.canonicalize();
+                    files.incomplete |= resolved.is_err();
                     if resolved
                         .as_ref()
                         .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
@@ -1149,6 +1194,7 @@ fn collect_general_action(
                         continue;
                     }
                     let Ok(t_meta) = std::fs::symlink_metadata(&target) else {
+                        files.incomplete = true;
                         continue;
                     };
                     if !has_directory_markers(&target, &t_meta, &files.directory_markers) {
@@ -1257,18 +1303,18 @@ fn walk_dir_filtered(
             break;
         };
         let Ok(entry) = entry else {
+            files.incomplete = true;
             continue;
         };
         let path = entry.path();
         let is_dir = entry.file_type().is_dir();
-        if path != dir
-            && (entry.path_is_symlink()
-                || (is_dir
-                    && entry.metadata().is_ok_and(|meta| {
-                        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-                    }))
-                || is_excluded(path, anchor_root, exclusions))
-        {
+        let unsafe_link = entry.path_is_symlink()
+            || (is_dir
+                && !entry
+                    .metadata()
+                    .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0));
+        if path != dir && (unsafe_link || is_excluded(path, anchor_root, exclusions)) {
+            files.incomplete |= unsafe_link;
             if is_dir {
                 walker.skip_current_dir();
             }
@@ -1324,15 +1370,18 @@ fn record_file_with_meta(
         (true, _) => {
             let sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
             let Ok(file) = open_for_verification(path, false, 0, sharing) else {
+                files.incomplete = true;
                 return;
             };
             let Ok(metadata) = file.metadata() else {
+                files.incomplete = true;
                 return;
             };
             if !metadata.is_file()
                 || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
                 || !single_link(&file)
             {
+                files.incomplete = true;
                 return;
             }
             owned = metadata;
@@ -1341,6 +1390,7 @@ fn record_file_with_meta(
         (false, Some(meta)) => meta,
         (false, None) => {
             let Ok(meta) = std::fs::symlink_metadata(path) else {
+                files.incomplete = true;
                 return;
             };
             owned = meta;
@@ -1348,6 +1398,20 @@ fn record_file_with_meta(
         }
     };
     if !old_enough(meta, files.modified_before) {
+        // Keep young files entirely outside the preview, the shared target
+        // index and execution. They only contribute to the rule's size.
+        if files.preview_only {
+            if meta.modified().is_err()
+                || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                files.incomplete = true;
+            } else {
+                let key = TargetKey::file(path);
+                if !key.in_installer_cache() && session_data::allows(&key, files.archive_rule) {
+                    files.deferred.insert(key, meta.len());
+                }
+            }
+        }
         return;
     }
     let reparse = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
@@ -1377,7 +1441,7 @@ fn record_file_with_size(
 ) {
     let path_str = path.to_string_lossy().into_owned();
     let key = TargetKey::file(path);
-    if key.in_installer_cache() {
+    if key.in_installer_cache() || !session_data::allows(&key, files.archive_rule) {
         return;
     }
     let io_probe = !reparse && (*probe_budget > 0 || size_bytes >= 4 * 1024 * 1024);
@@ -2007,6 +2071,10 @@ mod tests {
             unreachable!()
         };
         *min_age_days = Some(7);
+        let scan = scan_rule(&temp_rule, &SystemInfo::collect());
+        assert_eq!(scan.matched_bytes, Some(9));
+        assert_eq!((scan.cleanable_bytes, scan.cleanable_count), (3, 1));
+        assert_eq!(scan.preview_files.len(), 1);
         let mut driver_rule = test_rule("drivers", &drivers, &[]);
         let Action::General {
             queries,

@@ -1,11 +1,25 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import type { CleanupHistoryRecord, CleanupHistoryRule } from '../api';
+import { ApiError, CleanupHistoryDamage, type CleanupHistoryRecord, type CleanupHistoryRule } from '../api';
 import { summarizeCleanupHistory } from '../cleanupHistory';
-import { CleanupHistoryDialog, CleanupHistoryRow, RuleDetails } from './CleanupHistoryDialog';
+import { CleanupHistoryDialog, CleanupHistoryRow, HistoryFailure, RuleDetails } from './CleanupHistoryDialog';
 import { CleanupHistoryInsights, HistoryTrend } from './CleanupHistoryInsights';
 
 const date = (day: number) => new Date(2026, 3, day, 12).toISOString();
+
+it('offers a reset only for recognized damage and does not display the fingerprint', () => {
+  const render = (error: unknown) => renderToStaticMarkup(<HistoryFailure error={error} busy={false} lang="zh"
+    reload={vi.fn()} onReset={vi.fn()} />);
+  for (const error of [new Error('unsupported'), new ApiError('denied', 403), new ApiError('invalid', 422)]) {
+    const html = render(error);
+    expect(html).toContain('重新读取');
+    expect(html).not.toContain('重置');
+  }
+  const fingerprint = 'b'.repeat(64);
+  const damaged = render(new CleanupHistoryDamage(fingerprint));
+  expect(damaged).toContain('重置损坏的历史');
+  expect(damaged).not.toContain(fingerprint);
+});
 const sample = (day: number) => ({ recorded_at: date(day), root: 'C:\\', free_bytes: day * 100 });
 const custom: CleanupHistoryRule = {
   id: null, name: { zh: 'private folder', en: 'private folder' },

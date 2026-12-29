@@ -218,6 +218,7 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
 . (Join-Path $PSScriptRoot 'fixtures/developer_components.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/windows_apps.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/updater.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/session_safety.ps1')
 
 function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
     $api = "$BaseUrl/api/cleanup"
@@ -284,6 +285,33 @@ function Test-DeveloperCache([string] $BaseUrl, [hashtable] $Fixture) {
         }
     }
     Write-Output 'Packaged desktop verified developer scope, age filtering, dry run, review and changed-target protection.'
+    # Recreate the deleted fixture only. The same content crossing the age limit
+    # must not appear as new data. A later write must be measured independently.
+    $target = $targets['clean-095']
+    if ([IO.File]::Exists($target)) { throw 'Expected the reviewed test file to be absent.' }
+    [IO.File]::WriteAllText($target, 'synthetic')
+    foreach ($age in @(6, 8)) {
+        [IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow.AddDays(-$age))
+        $job = Invoke-CleanupPost "$BaseUrl/api/scans/start" @{ kind = 'cleanup_rules'; scope = 'developer' }
+        $scan = Wait-ScanResult $BaseUrl $job.id
+        $item = $scan.items | Where-Object id -CEQ 'clean-095'
+        $expected = if ($age -eq 6) { 0 } else { 9 }
+        if ($item.matched_bytes -ne 9 -or $item.cleanable_bytes -ne $expected) {
+            throw 'Cache measurements must separate the age filter from the matched file size.'
+        }
+    }
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        [IO.File]::AppendAllText($target, 'New')
+        $job = Invoke-CleanupPost "$BaseUrl/api/scans/start" @{ kind = 'cleanup_rules'; scope = 'developer' }
+        $null = Wait-ScanResult $BaseUrl $job.id
+        $history = Invoke-RestMethod -Uri "$api/history" -Headers $sessionHeaders -TimeoutSec 10
+        $pair = $history.growth | Where-Object id -CEQ 'clean-095'
+        if ($pair.baseline_bytes -ne 9 -or $pair.latest_bytes -ne 12 -or $pair.latest_cleanable_bytes -ne 0) {
+            throw 'Only the three bytes added after the baseline should count as regrowth.'
+        }
+    }
+    Write-Output 'Matched file sizes and cleanup eligibility were measured independently.'
 }
 
 function Test-CleanupReview([string] $BaseUrl, [string] $Scratch, [hashtable] $Files, [string] $LocalData) {
@@ -455,6 +483,7 @@ try {
         $developerFixture = New-DeveloperCacheFixture $start $profileDir
         $appFixture = New-AppCacheFixture $start $profileDir
         $updaterFixture = New-UpdaterFixture $start $profileDir
+        $sessionFixture = New-SessionSafetyFixture $start $profileDir
         $applicationFixture = New-ApplicationCleanupFixture $start $profileDir $appFixture
         $componentsFixture = New-DeveloperComponentsFixture $start $profileDir
         $windowsAppsFixture = New-WindowsAppsFixture $start $profileDir
@@ -561,6 +590,7 @@ try {
         Write-Output 'Packaged desktop previewed a legacy registry snapshot and rejected a mismatched confirmation.'
         Test-DeveloperCache $baseUrl $developerFixture
         Test-UpdaterProtection $baseUrl $updaterFixture
+        Test-SessionSafety $baseUrl $sessionFixture
         Test-ApplicationCleanup $baseUrl $applicationFixture
         Test-InventoryClients $baseUrl $Cli $start $componentsFixture 'developer_components' 'components --json' `
             ${function:Assert-ComponentInventory}

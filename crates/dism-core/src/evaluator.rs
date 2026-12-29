@@ -669,12 +669,24 @@ pub(crate) fn resolve_wildcard_roots_until(
     fixed_drives: &[String],
     cancelled: &impl Fn() -> bool,
 ) -> Vec<PathBuf> {
+    resolve_wildcard_roots_checked(pattern, fixed_drives, cancelled, &mut false)
+}
+
+/// Nonexistent optional cache roots are normal. A denied listing or unsafe
+/// traversal can hide matching files and must not establish a zero baseline.
+pub(crate) fn resolve_wildcard_roots_checked(
+    pattern: &str,
+    fixed_drives: &[String],
+    cancelled: &impl Fn() -> bool,
+    partial: &mut bool,
+) -> Vec<PathBuf> {
     if cancelled() {
         return Vec::new();
     }
     let norm = pattern.replace('/', "\\");
     let trimmed = norm.trim();
     if trimmed.is_empty() {
+        *partial = true;
         return Vec::new();
     }
 
@@ -683,10 +695,11 @@ pub(crate) fn resolve_wildcard_roots_until(
         let mut results = Vec::new();
         for drv in fixed_drives {
             let candidate = format!("{}{}", drv, rest);
-            results.extend(resolve_wildcard_roots_until(
+            results.extend(resolve_wildcard_roots_checked(
                 &candidate,
                 fixed_drives,
                 cancelled,
+                partial,
             ));
         }
         return results;
@@ -694,10 +707,17 @@ pub(crate) fn resolve_wildcard_roots_until(
 
     if !trimmed.contains('*') && !trimmed.contains('?') {
         let Ok(p) = std::path::absolute(trimmed) else {
+            *partial = true;
             return Vec::new();
         };
-        if is_local_drive_path(&p) && !has_reparse_point_in_ancestors(&p, false) && p.exists() {
-            return vec![p];
+        if !is_local_drive_path(&p) || has_reparse_point_in_ancestors(&p, false) {
+            *partial = true;
+            return Vec::new();
+        }
+        match p.try_exists() {
+            Ok(true) => return vec![p],
+            Ok(false) => {}
+            Err(_) => *partial = true,
         }
         return Vec::new();
     }
@@ -719,6 +739,7 @@ pub(crate) fn resolve_wildcard_roots_until(
 
     let remaining = &parts[idx..];
     let mut current: Vec<PathBuf> = if base_parts.is_empty() {
+        *partial = true;
         Vec::new()
     } else {
         let mut base = base_parts.join("\\");
@@ -727,17 +748,24 @@ pub(crate) fn resolve_wildcard_roots_until(
             base.push('\\');
         }
         let Ok(pb) = std::path::absolute(base) else {
+            *partial = true;
             return Vec::new();
         };
-        let safe = is_local_drive_path(&pb)
-            && !has_reparse_point_in_ancestors(&pb, false)
-            && pb.symlink_metadata().is_ok_and(|meta| {
-                meta.is_dir() && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0
-            });
-        if safe {
-            vec![pb]
-        } else {
-            Vec::new()
+        if !is_local_drive_path(&pb) || has_reparse_point_in_ancestors(&pb, false) {
+            *partial = true;
+            return Vec::new();
+        }
+        match pb.symlink_metadata() {
+            Ok(meta)
+                if meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 =>
+            {
+                vec![pb]
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            _ => {
+                *partial = true;
+                Vec::new()
+            }
         }
     };
 
@@ -760,14 +788,20 @@ pub(crate) fn resolve_wildcard_roots_until(
             continue;
         }
         let has_wild = seg.contains('*') || seg.contains('?');
-        let accept_candidate = |candidate: &Path| -> bool {
-            let Ok(meta) = candidate.symlink_metadata() else {
-                return false;
-            };
-            if is_last {
-                true
-            } else {
-                meta.is_dir() && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        let accept_candidate = |candidate: &Path, partial: &mut bool| -> bool {
+            match candidate.symlink_metadata() {
+                Ok(_) if is_last => true,
+                Ok(meta) => {
+                    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                        *partial = true;
+                        return false;
+                    }
+                    meta.is_dir()
+                }
+                Err(e) => {
+                    *partial |= has_wild || e.kind() != std::io::ErrorKind::NotFound;
+                    false
+                }
             }
         };
         for dir in current {
@@ -776,23 +810,29 @@ pub(crate) fn resolve_wildcard_roots_until(
             }
             if !has_wild {
                 let candidate = dir.join(seg);
-                if accept_candidate(&candidate) {
+                if accept_candidate(&candidate, partial) {
                     next.push(candidate);
                 }
             } else if let Ok(rd) = std::fs::read_dir(&dir) {
-                for entry in rd.flatten() {
+                for entry in rd {
                     if cancelled() {
                         return Vec::new();
                     }
+                    let Ok(entry) = entry else {
+                        *partial = true;
+                        continue;
+                    };
                     let name = entry.file_name();
                     let name_str = name.to_string_lossy();
                     if wildcard_match_ci(seg, &name_str) {
                         let candidate = entry.path();
-                        if accept_candidate(&candidate) {
+                        if accept_candidate(&candidate, partial) {
                             next.push(candidate);
                         }
                     }
                 }
+            } else {
+                *partial = true;
             }
         }
         current = next;

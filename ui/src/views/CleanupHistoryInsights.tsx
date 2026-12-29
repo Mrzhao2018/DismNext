@@ -120,12 +120,13 @@ export function CleanupHistoryInsights({ summary, lang }: { summary: CleanupSumm
               <div className="ch-meter"><div style={{ width: (row.delta / growth[0].delta * 100) + '%' }} /></div>
               <div className="ch-inline ch-split ch-note">
                 <span>{formatBytes(row.baseline_bytes)} → {formatBytes(row.latest_bytes)}</span>
-                <span>{cleanupTime(row.baseline_at, lang)} → {cleanupTime(row.latest_at, lang)}</span>
+                <span>{zh ? '当前可清理 ' : 'Eligible now '}{row.latest_cleanable_bytes == null ? '—' : formatBytes(row.latest_cleanable_bytes)}</span>
               </div>
+              <div className="ch-note">{cleanupTime(row.baseline_at, lang)} → {cleanupTime(row.latest_at, lang)}</div>
             </div>)}
           </div>
-          <span className="ch-note">{zh ? '对比清理后首次与最近一次扫描。规则可能重叠，增量不能相加。'
-            : 'First scan after cleanup vs. latest scan. Overlapping rules cannot be added.'}</span>
+          <span className="ch-note">{zh ? '对比清理后首次和最近一次完整扫描匹配的文件大小，含未到清理期限的缓存。规则可能重叠，增量不能相加。'
+            : 'Matched size on the first and latest complete scans includes newer files below the age limit. Rules may overlap.'}</span>
         </>}
       </section>
     </div>

@@ -5,6 +5,16 @@ type Recommendation = RuleIdentity & Pick<CleanupScanResult, 'level' | 'is_syste
 type Candidate = RuleIdentity & Pick<CleanupScanResult, 'cleanable_bytes'>;
 type CacheRule = RuleIdentity & Pick<CleanupScanResult, 'source' | 'is_system_task'>;
 
+export const ARCHIVE_RULE = 'clean-092';
+
+export function toggleCleanupRule(ids: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(ids);
+  if (next.delete(id)) return next;
+  if (id === ARCHIVE_RULE) return new Set([id]);
+  next.delete(ARCHIVE_RULE);
+  return next.add(id);
+}
+
 // Catalog rows can arrive before scanning has populated the built-in procedure.
 export function isReadOnlyRule(rule: RuleIdentity): boolean {
   return rule.id === 'clean-016' || rule.id === 'clean-060'
@@ -49,6 +59,7 @@ export function scopeSelection(
   const selection = selections[scope];
   // The same rules may have very different targets after the next scan.
   if (scope !== 'all' && (!summary || selection?.summary !== summary)) return new Set<string>();
+  if (selection?.ids.has(ARCHIVE_RULE) && (selection.summary !== summary || selection.ids.size > 1)) return new Set();
   return new Set(entries.filter(({ rule }) => selection
     ? isCleanupRule(rule) && selection.ids.has(rule.id)
     : isRecommendedRule(rule)).map(({ rule }) => rule.id));
@@ -65,6 +76,7 @@ export function createCleanupReviewGuard(discard: (planId: string) => void) {
     invalidate,
     async request(ids: string[], review: (ids: string[]) => Promise<CleanupReview>) {
       invalidate();
+      if (ids.includes(ARCHIVE_RULE) && ids.length !== 1) return null;
       if (ids.some((id) => isReadOnlyRule({ id }))) return null;
       const current: { planId?: string } = {};
       pending = current;
@@ -91,7 +103,7 @@ export function createCleanupReviewGuard(discard: (planId: string) => void) {
 }
 
 export function isRecommendedRule(rule: Recommendation): boolean {
-  return rule.level === 3 && isCleanupRule(rule);
+  return rule.id !== ARCHIVE_RULE && rule.level === 3 && isCleanupRule(rule);
 }
 
 export function calculateRecommendedBytes(

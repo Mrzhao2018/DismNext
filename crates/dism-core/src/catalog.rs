@@ -268,8 +268,14 @@ pub struct Catalog {
     pub optimization_groups: Vec<OptimizationGroup>,
 }
 
+pub const ARCHIVE_RULE_ID: &str = "clean-092";
+
 impl Catalog {
     pub fn validate_cleanup_selection(&self, scope: CleanupScope, ids: &[String]) -> Result<()> {
+        ensure!(
+            ids.len() == 1 || !ids.iter().any(|id| id == ARCHIVE_RULE_ID),
+            "请单独选择会话归档，逐项核对永久删除风险。 / Review session archives separately from other cleanup rules."
+        );
         if scope != CleanupScope::All {
             let mut seen = HashSet::new();
             ensure!(

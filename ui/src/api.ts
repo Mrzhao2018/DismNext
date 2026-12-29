@@ -58,6 +58,7 @@ export interface PreviewFile {
 }
 
 export interface CleanupScanResult {
+  matched_bytes?: number | null;
   id: string;
   name: LocalizedText;
   group: LocalizedText;
@@ -186,6 +187,8 @@ export interface CleanupHistorySample {
   free_bytes: number;
 }
 export interface CacheGrowth {
+  baseline_cleanable_bytes?: number | null;
+  latest_cleanable_bytes?: number | null;
   id: string;
   name: LocalizedText;
   is_admin: boolean;
@@ -203,6 +206,7 @@ export interface CleanupHistory {
 }
 
 export interface CleanupReview {
+  requires_archive_ack?: boolean;
   plan_id: string | null;
   report: CleanupExecutionReport;
 }
@@ -308,6 +312,12 @@ export class ApiError extends Error {
   }
 }
 
+export class CleanupHistoryDamage extends ApiError {
+  constructor(readonly fingerprint: string) {
+    super('Damaged cleanup history', 422);
+  }
+}
+
 const SESSION_STORAGE_KEY = 'dismnext-session-token';
 let sessionState: {
   launchToken: string | null;
@@ -353,6 +363,10 @@ function disconnected(status: number) {
 async function parseResponse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
+    if (res.status === 422 && typeof data?.history_recovery === 'string'
+      && /^[0-9a-f]{64}$/.test(data.history_recovery)) {
+      throw new CleanupHistoryDamage(data.history_recovery);
+    }
     throw new ApiError(data?.error || `HTTP ${res.status}`, res.status);
   }
   if (data === null) throw new ApiError('DismNext returned an invalid JSON response', res.status);
@@ -1045,6 +1059,10 @@ export const api = {
     reqJson<CleanupHistory>('/api/cleanup/history/delete', { method: 'POST', body: JSON.stringify({ id }) }),
   clearCleanupHistory: () =>
     reqJson<CleanupHistory>('/api/cleanup/history/clear', { method: 'POST', body: JSON.stringify({ confirm: true }) }),
+  resetDamagedCleanupHistory: (fingerprint: string) =>
+    reqJson<CleanupHistory>('/api/cleanup/history/reset', {
+      method: 'POST', body: JSON.stringify({ confirm: true, fingerprint }),
+    }),
   previewCleanup: (id: string, signal?: AbortSignal) =>
     reqJson<CleanupScanResult>(`/api/cleanup/preview?id=${encodeURIComponent(id)}`, { signal }),
   simulateCleanup: (rule_ids: string[], scope: CleanupScope = 'all') =>
@@ -1057,10 +1075,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rule_ids, scope }),
     }),
-  confirmCleanup: (plan_id: string) =>
+  confirmCleanup: (plan_id: string, acknowledgeArchiveLoss = false) =>
     reqJson<{ report: CleanupExecutionReport; before_disk: DiskStats; system: SystemInfo }>('/api/cleanup/confirm', {
       method: 'POST',
-      body: JSON.stringify({ plan_id }),
+      body: JSON.stringify(acknowledgeArchiveLoss ? { plan_id, acknowledge_archive_loss: true } : { plan_id }),
     }),
   discardCleanupReview: (plan_id: string) =>
     reqJson<{ ok: boolean }>('/api/cleanup/discard-review', {

@@ -75,7 +75,7 @@ export function summarizeCleanupHistory(history: CleanupHistory, days: HistoryDa
     }
   }
 
-  // Compare two cleanable-size observations of the same rule, never a cleanup estimate.
+  // Compare matched file sizes independently of the age threshold for cleanup.
   const growth = history.growth.filter((g) => inRange(g.cleaned_at) && inRange(g.latest_at)
     && Date.parse(g.cleaned_at) <= Date.parse(g.baseline_at) && Date.parse(g.baseline_at) < Date.parse(g.latest_at)
     && validSize(g.baseline_bytes) && validSize(g.latest_bytes) && g.latest_bytes > g.baseline_bytes)
@@ -162,13 +162,13 @@ th,td{text-align:left;padding:.6rem;border-bottom:1px solid #e0e5f0;overflow-wra
     trend.map((s) => [time(s.recorded_at), s.root.slice(0, 2), formatBytes(s.free_bytes)]));
 
   heading(2, zh ? '缓存再增长' : 'Cache regrowth');
-  note(zh ? '同一权限下，比较清理后首次有效扫描与最近一次扫描的候选大小。只列出正增长，规则可能重叠，请勿相加。'
-    : 'Positive changes in eligible size since the first valid scan after cleanup, at the same privilege level. Rules may overlap. Do not add these values.');
-  table(zh ? ['规则', '权限', '清理时间', '首次扫描', '最近扫描', '增量']
-    : ['Rule', 'Access', 'Cleaned', 'Baseline', 'Latest', 'Increase'],
+  note(zh ? '以相同权限对比清理后首次与最近一次完整扫描匹配的文件大小，含未到清理期限的缓存。仅列出正增长，规则可能重叠，请勿相加。'
+    : 'Positive changes in matched file size between complete scans with the same access, including files below the age limit. Rules may overlap.');
+  table(zh ? ['规则', '权限', '清理时间', '首次扫描', '最近扫描', '增量', '最近可清理']
+    : ['Rule', 'Access', 'Cleaned', 'Baseline', 'Latest', 'Increase', 'Eligible at last scan'],
   growth.map((g) => [ruleName(g), mode(g.is_admin), time(g.cleaned_at),
     time(g.baseline_at) + ' · ' + formatBytes(g.baseline_bytes), time(g.latest_at) + ' · ' + formatBytes(g.latest_bytes),
-    cleanupDelta(g.delta)]));
+    cleanupDelta(g.delta), g.latest_cleanable_bytes == null ? '—' : formatBytes(g.latest_cleanable_bytes)]));
 
   heading(2, zh ? '清理明细' : 'Cleanup details');
   if (!records.length) note(zh ? '此范围暂无清理记录。' : 'No cleanup runs for this period.');

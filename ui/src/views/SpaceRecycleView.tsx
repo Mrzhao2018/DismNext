@@ -1,5 +1,5 @@
 import {
-  calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, type CleanupSelections,
+  ARCHIVE_RULE, calculateSelectedBytes, canSelectRule, createCleanupReviewGuard, type CleanupSelections, toggleCleanupRule,
   isCleanupRule, isReadOnlyRule, isRecommendedRule, measureSystemDiskChange, scopeForRule, scopeSelection,
 } from '../cleanupSelection';
 import { useMaintenance } from '../MaintenanceJobs';
@@ -231,6 +231,10 @@ const CleanupWorkspace: React.FC<Props & {
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const [lockBusyKey, setLockBusyKey] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<CleanupReview | null>(null);
+  const [acknowledgedPlan, setAcknowledgedPlan] = useState<string | null>(null);
+  const archiveSelected = selectedIds.has(ARCHIVE_RULE);
+  const archivePlan = !!confirmation && (confirmation.requires_archive_ack || archiveSelected);
+  const needsAck = archivePlan && (!confirmation?.plan_id || confirmation.plan_id !== acknowledgedPlan);
   const [reviewGuard] = useState(() => createCleanupReviewGuard((planId) => {
     // The server also expires unclaimed plans. A lost discard response must
     // not revive a plan or interrupt the next mode.
@@ -251,6 +255,7 @@ const CleanupWorkspace: React.FC<Props & {
 
   React.useLayoutEffect(() => {
     setConfirmation(null);
+    setAcknowledgedPlan(null);
     return reviewGuard.invalidate;
   }, [reviewGuard, visible, requestedRule, entries, summary, selectedIds, scanning, activeMaintenance]);
 
@@ -357,17 +362,14 @@ const CleanupWorkspace: React.FC<Props & {
   };
 
   const toggleSelect = (id: string) => {
-    const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelectedIds(next);
+    setSelectedIds(toggleCleanupRule(selectedIds, id));
   };
 
   const applyPreset = (mode: 'recommended' | 'standard' | 'none') => {
     const next = new Set<string>();
     if (!manual && mode !== 'none') {
       entries.forEach((e) => {
-        if (!isCleanupRule(e.rule)) return;
+        if (!isCleanupRule(e.rule) || e.rule.id === ARCHIVE_RULE) return;
         if (mode === 'recommended' && isRecommendedRule(e.rule)) next.add(e.rule.id);
         if (mode === 'standard' && e.rule.level >= 2) next.add(e.rule.id);
       });
@@ -430,7 +432,7 @@ const CleanupWorkspace: React.FC<Props & {
     const ids = selectedEntries.map(({ rule }) => rule.id);
     const planId = confirmation?.plan_id;
     if (!visible || scanning || cleanupPhase || ids.length === 0) return;
-    if (action === 'execute' && (!planId || !reviewGuard.consume(planId))) return;
+    if (action === 'execute' && (needsAck || !planId || !reviewGuard.consume(planId))) return;
     setCleanupPhase(action);
     setErrorMsg(null);
     setTaskNotice(null);
@@ -441,10 +443,11 @@ const CleanupWorkspace: React.FC<Props & {
         if (!review) {
           setErrorMsg(lang === 'zh' ? '所选规则已不可用，请刷新后重试。' : 'The selected rules are unavailable. Refresh and try again.');
         } else {
+          setAcknowledgedPlan(null);
           setConfirmation(review);
         }
       } else if (action === 'execute' && planId) {
-        const { report, system, before_disk: before } = await api.confirmCleanup(planId);
+        const { report, system, before_disk: before } = await api.confirmCleanup(planId, archivePlan);
         previewRequest.current?.abort();
         selectionRevision.current += 1;
         setPreviewItem(null);
@@ -811,6 +814,10 @@ const CleanupWorkspace: React.FC<Props & {
               )}
             </div>
             <div className={styles.drawerBody}>
+              {activeEntry.id === ARCHIVE_RULE && <MessageBar intent="warning">
+                <MessageBarBody>{zh ? '会话归档只能单独处理。勾选此项会取消其他选择，删除后无法从清理历史恢复。'
+                  : 'Archives must be reviewed alone. Selecting this rule clears other selections. Deleted conversations cannot be recovered from cleanup history.'}</MessageBarBody>
+              </MessageBar>}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <Text size={400} weight="bold">
                   {pickText(activeEntry.name, lang)}
@@ -1070,6 +1077,9 @@ const CleanupWorkspace: React.FC<Props & {
           {hiddenSelection > 0 && <Text size={200} className={styles.muted}>
             {zh ? '当前筛选隐藏了 ' + hiddenSelection + ' 条已选规则' : hiddenSelection + ' selected rules hidden by filters'}
           </Text>}
+          {archiveSelected && <Text size={200} weight="semibold" style={{ color: tokens.colorPaletteRedForeground1 }}>
+            {zh ? '仅选中会话归档，删除后无法恢复' : 'Only conversation archives selected. Deletion is permanent.'}
+          </Text>}
         </div>
         <div className={styles.line}>
           <Button appearance="subtle" size="small" disabled={busy || !selectedEntries.length} onClick={() => applyPreset('none')}>
@@ -1098,6 +1108,13 @@ const CleanupWorkspace: React.FC<Props & {
             </DialogTitle>
             <DialogContent>
               {confirmation && <CleanupDetails lang={lang} report={confirmation.report} confirming />}
+              {archivePlan && <MessageBar intent="warning" style={{ marginTop: 12 }}>
+                <MessageBarBody><Checkbox checked={!needsAck} disabled={cleanupPhase !== null}
+                  onChange={(_, d) => setAcknowledgedPlan(d.checked === true ? confirmation?.plan_id ?? null : null)}
+                  label={zh ? '我已核对会话归档，了解本次将永久删除选中的对话记录，无法恢复。'
+                    : 'I reviewed the archives and understand that the listed conversations will be permanently deleted.'} />
+                </MessageBarBody>
+              </MessageBar>}
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" disabled={cleanupPhase !== null} onClick={dismissConfirmation}>
@@ -1107,7 +1124,7 @@ const CleanupWorkspace: React.FC<Props & {
                 appearance="primary"
                 className={confirmation?.report.outcomes.some(({ actions }) => actions.permanent_delete.count || actions.remove_driver.count)
                   ? styles.destructive : undefined}
-                disabled={scanning || cleanupPhase !== null}
+                disabled={needsAck || scanning || cleanupPhase !== null}
                 icon={cleanupPhase === 'execute' ? <Spinner size="tiny" /> : undefined}
                 onClick={() => void runCleanup('execute')}
               >

@@ -128,7 +128,15 @@ fn growth_requires_two_completed_scans_since_same_privilege_cleanup() {
     let id = cache().id;
     let start = now() - Duration::minutes(10);
     let time = |n| start + Duration::seconds(n);
-    let values = |n| HashMap::from([(id.as_str(), n)]);
+    let values = |n| {
+        HashMap::from([(
+            id.as_str(),
+            Measurement {
+                matched_bytes: n,
+                cleanable_bytes: n,
+            },
+        )])
+    };
     let mut state = State::default();
     state.push(entry(&id, start));
     state.sample(&sys, time(-1), time(1), &values(200));
@@ -146,7 +154,86 @@ fn growth_requires_two_completed_scans_since_same_privilege_cleanup() {
     assert!(history.records[0]["rules"][0].get("baseline").is_none());
     state.push(entry(&id, time(9)));
     state.records.remove(0);
+    state.sample(&sys, time(10), time(11), &values(12));
+    state.sample(&sys, time(12), time(13), &values(532));
+    assert!(state.records[0].rules[0].baseline.is_none());
     assert!(state.view().unwrap().growth.is_empty());
+}
+
+#[test]
+fn old_receipts_do_not_reopen_when_deleting_the_newest_legacy_record() {
+    let sys = system();
+    let id = "clean-095";
+    let start = now() - Duration::minutes(3);
+    let mut state = State {
+        records: vec![entry(id, start + Duration::seconds(1)), entry(id, start)],
+        ..State::default()
+    };
+    let latest = state.records[0].id.clone();
+    state.remove(&latest).unwrap();
+    let mut state: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let values = HashMap::from([(
+        id,
+        Measurement {
+            matched_bytes: 20,
+            cleanable_bytes: 20,
+        },
+    )]);
+    let at = start + Duration::seconds(2);
+    state.sample(&sys, at, at, &values);
+    assert!(state.records[0].rules[0].baseline.is_none());
+    let history = state.view().unwrap();
+    assert!(history.records[0]["rules"][0]
+        .get("observation_closed")
+        .is_none());
+}
+
+#[test]
+fn age_rule_rebaselines_old_points_and_measures_all_matching_bytes() {
+    let sys = system();
+    let id = "clean-095";
+    let start = now() - Duration::minutes(5);
+    let time = |n| start + Duration::seconds(n);
+    let mut record = entry(id, start);
+    record.rules[0].baseline = Some(Point {
+        at: time(1),
+        bytes: 0,
+        cleanable_bytes: None,
+    });
+    record.rules[0].latest = Some(Point {
+        at: time(2),
+        bytes: 100,
+        cleanable_bytes: None,
+    });
+    let mut state = State::default();
+    state.push(record);
+    let mut state: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let history = state.clone().view().unwrap();
+    assert!(history.growth.is_empty());
+    assert_eq!(history.records.len(), 1);
+    let values = |matched_bytes, cleanable_bytes| {
+        HashMap::from([(
+            id,
+            Measurement {
+                matched_bytes,
+                cleanable_bytes,
+            },
+        )])
+    };
+    state.sample(&sys, time(3), time(4), &values(100, 0));
+    state.sample(&sys, time(5), time(6), &HashMap::new());
+    assert!(state.clone().view().unwrap().growth.is_empty());
+    state.sample(&sys, time(7), time(8), &values(100, 100));
+    let history = state.clone().view().unwrap();
+    let growth = &history.growth[0];
+    assert_eq!(growth["baseline_bytes"], 100);
+    assert_eq!(growth["latest_bytes"], 100);
+    assert_eq!(growth["baseline_cleanable_bytes"], 0);
+    assert_eq!(growth["latest_cleanable_bytes"], 100);
+    state.sample(&sys, time(9), time(10), &values(135, 100));
+    let growth = &state.view().unwrap().growth[0];
+    assert_eq!(growth["latest_bytes"], 135);
+    assert_eq!(growth["latest_cleanable_bytes"], 100);
 }
 
 #[test]
