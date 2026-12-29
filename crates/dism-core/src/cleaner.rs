@@ -28,6 +28,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const MAX_PREVIEW_FILES: usize = 100;
 
+pub(crate) fn is_driver_package(name: &str) -> bool {
+    package_versions::driver_package(name).is_some()
+}
+
 mod custom_procs;
 pub(crate) mod developer;
 mod inventory;

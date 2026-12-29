@@ -839,7 +839,7 @@ export interface DuplicateScanReport {
 }
 
 export interface ScanProgress {
-  phase: 'walking' | 'sampling' | 'hashing' | 'finishing' | 'verifying' | 'recycling';
+  phase: 'walking' | 'inventory' | 'component_store' | 'sampling' | 'hashing' | 'finishing' | 'verifying' | 'recycling';
   processed_files: number;
   total_files: number | null;
   bytes_read: number;
@@ -876,7 +876,61 @@ export interface AppSpaceReport {
   partial: boolean;
 }
 
+export type SystemAreaId = 'winsxs' | 'installer' | 'assembly' | 'drivers' | 'downloads';
+
+export interface SystemLocation {
+  key: string;
+  path: string;
+  allocated_bytes: number | null;
+  partial: boolean;
+}
+
+export interface SystemArea {
+  id: SystemAreaId;
+  allocated_bytes: number | null;
+  exclusive_bytes: number | null;
+  shared_bytes: number | null;
+  cross_category_bytes: number | null;
+  partial: boolean;
+  locations: SystemLocation[];
+}
+
+export interface ComponentAnalysis {
+  status: 'ready' | 'partial' | 'requires_admin' | 'busy' | 'unavailable' | 'timeout';
+  actual_size: string | null;
+  shared_size: string | null;
+  backups_size: string | null;
+  cache_size: string | null;
+  last_cleanup: string | null;
+  reclaimable_packages: number | null;
+  recommended: boolean | null;
+}
+
+export interface DriverLink {
+  folder: string;
+  provider: string;
+  original_name: string;
+  published_name: string;
+  version: string;
+  newer_version: string | null;
+  status: 'in_use' | 'candidate' | 'other' | 'unknown';
+}
+
+export interface SystemSpaceReport {
+  usage: Omit<AppSpaceReport, 'apps'> & { areas: SystemArea[] };
+  component: ComponentAnalysis;
+  installer: {
+    partial: boolean;
+    package_count: number;
+    linked_count: number;
+    conflict_count: number;
+    products: { name: string; package_count: number; logical_bytes: number }[];
+  };
+  drivers: DriverLink[];
+}
+
 export type ScanRequest =
+  | { kind: 'system_space' }
   | { kind: 'app_space'; package_hints?: string[] }
   | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }

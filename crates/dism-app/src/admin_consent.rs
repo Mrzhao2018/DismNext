@@ -264,6 +264,7 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
         }
         "/api/cleanup/execute" if data["dry_run"] == true => return Ok(None),
         "/api/scans/start" => match get("kind")? {
+            "system_space" if data.as_object().is_some_and(|o| o.len() == 1) => return Ok(None),
             "app_space"
                 if data.as_object().is_some_and(|o| {
                     o.keys()
@@ -428,6 +429,7 @@ mod tests {
         let scans = "/api/scans/start";
         for kind in [
             "app_space",
+            "system_space",
             "cleanup_rules",
             "windows_apps",
             "developer_components",
@@ -439,6 +441,7 @@ mod tests {
         }
         let path = r"C:\Users\Example\file.txt";
         assert!(check(scans, json!({"kind":"app_space","path":path})).is_err());
+        assert!(check(scans, json!({"kind":"system_space","execute":true})).is_err());
         assert!(check(
             scans,
             json!({"kind":"app_space","package_hints":["OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0"]})

@@ -30,6 +30,7 @@ import {
 import { DriverBackupReport, DriverPackageInfo, Lang, api, formatBytes } from '../api';
 
 interface Props {
+  onStorageChanged?: () => void;
   lang: Lang;
   isAdmin: boolean;
 }
@@ -90,7 +91,7 @@ const useStyles = makeStyles({
     gap: '4px', overflowWrap: 'anywhere',
   },
 });
-export const DriverView: React.FC<Props> = ({ lang, isAdmin }) => {
+export const DriverView: React.FC<Props> = ({ lang, isAdmin, onStorageChanged }) => {
   const styles = useStyles();
   const zh = lang === 'zh';
   const [drivers, setDrivers] = useState<DriverPackageInfo[]>([]);
@@ -207,6 +208,7 @@ export const DriverView: React.FC<Props> = ({ lang, isAdmin }) => {
     setNotice(null);
     try {
       const res = await api.deleteDrivers(names);
+      if (res.deleted?.length) onStorageChanged?.();
       setDrivers(res.drivers);
       setTotalBytes(res.total_bytes);
       setOutdatedCount(res.outdated_count);

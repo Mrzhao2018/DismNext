@@ -43,6 +43,7 @@ export type DashboardTargetTab =
   | 'cleanup'
   | 'diskmap'
   | 'appspace'
+  | 'systemspace'
   | 'drivers'
   | 'features'
   | 'optimize'

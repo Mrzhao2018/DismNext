@@ -3,7 +3,7 @@ import type { Lang } from './api';
 import { navigationLabel } from './i18n';
 
 export const sections = [
-  { zh: '', en: '', tabs: ['dashboard', 'cleanup', 'diskmap', 'appspace'] },
+  { zh: '', en: '', tabs: ['dashboard', 'cleanup', 'diskmap', 'appspace', 'systemspace'] },
   { zh: '系统管理', en: 'Management', tabs: ['startup', 'appx', 'drivers', 'features', 'optimize'] },
   { zh: '维护与恢复', en: 'Maintenance', tabs: ['rescue', 'snapshots'] },
 ] as const;
@@ -12,6 +12,7 @@ const terms: Record<DashboardTargetTab, string> = {
   dashboard: '首页 空间 体检报告 健康 system report',
   cleanup: '清理 垃圾 缓存 规则 清理预览 cleanup cache recycle',
   diskmap: '查重 重复文件 大文件 磁盘 历史 趋势 disk duplicate files history',
+  systemspace: 'Windows 系统空间诊断中心 WinSxS 组件存储 DISM Installer 安装包 MSP MSI .NET 程序集 驱动仓库 DriverStore NVIDIA diagnostics assembly',
   appspace: '应用空间占用中心 排行 大小 缓存 storage footprint Codex NVIDIA 微信 企业微信 WeChat WeCom QQ Chrome Edge VS Code JetBrains',
   drivers: '备份 旧驱动 driver backup',
   features: 'Windows 功能 WSL Hyper-V .NET',

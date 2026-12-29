@@ -63,6 +63,7 @@ v2.8.2 起，管理员窗口启动或唤回失败时会按失败阶段提供排�
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 清理历史 | 查看每次清理的预估和实际处理量、系统盘空间变化与缓存再增长，按时间范围导出 Markdown 或 HTML 报告。 |
 | 应用占用 | 按应用汇总安装目录、用户数据、缓存、更新包和运行时的实际磁盘占用。可筛选文件位置，查看相关清理记录并跳转到规则预览。 |
+| 系统空间诊断 | 按区域核对 Windows 组件存储、安装与补丁缓存、.NET 程序集、驱动仓库及 NVIDIA 下载目录的实际占用，查看共享量和维护建议。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
 | 开发组件 | 按版本和架构查看 Windows SDK、Python、.NET 和 CUDA / cuDNN 的实际占用，核对安装路径和对应的卸载项。 |
 | WindowsApps | 按包家族汇总应用本体、当前用户数据和更新包，查看并存版本、独占空间、注册状态及依赖。可用 WinDirStat 的 CSV 补充包名。 |
@@ -100,7 +101,7 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 从磁盘分析回收普通文件或目录时，确认窗口会核对所选目标并显示当前逻辑大小。自扫描后发生变化的目标需要重新扫描，确认后跳过的项目仍保留在扫描统计中。
 
-切换页面时，空间分析、应用占用、空间回收和应用卸载管理会保留已加载的结果及正在运行的扫描。主题、语言、文字大小和导航栏折叠偏好会保存在浏览器中，首次使用时主题跟随系统设置。
+切换页面时，空间分析、应用占用、系统空间诊断、空间回收和应用卸载管理会保留已加载的结果及正在运行的扫描。主题、语言、文字大小和导航栏折叠偏好会保存在浏览器中，首次使用时主题跟随系统设置。
 
 ### 备份与会话归档保护
 
@@ -121,6 +122,22 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 从 v2.11.1 起，无法完整列举 WindowsApps 时，会从当前用户的包注册信息中补充包名。也可选择「从 CSV 补充扫描」，本机只提取 WinDirStat CSV 中的包名。扫描只核实已支持产品和发布者在本机固定目录下的实际占用，不采用 CSV 的大小或路径。无法确认完整性时仍显示缺测，不更改目录权限。
 
 总量按 NTFS 实际占用统计。同一应用的硬链接跨多个分类时，只计入该应用独占量一次，单列「应用内跨分类」。跨应用或有其他未核实链接的文件单独列入「共享或归属未定」，在总量中只计一次。应用详情中的关联占用包含该应用涉及的共享文件，各应用的关联占用不能直接相加。位置明细只计独占部分，单列的子目录不再计入父目录。**占用量不能直接当作可释放空间**，缓存也可能仍在使用或未达到清理期限。
+
+## Windows 系统空间诊断
+
+从 v2.12.0 起，打开「系统空间诊断 → 开始诊断」。扫描可取消，固定检查下列五个区域。点击左侧区域查看分类、关联信息和文件位置。页面只读，管理入口仅打开原有页面，执行维护仍需单独确认。
+
+| 区域 | 如何理解结果 |
+| --- | --- |
+| 组件存储 | WinSxS 的组件文件、清单、备份和临时数据。标准用户可查看能读取的文件。已用管理员身份启动时，程序额外调用系统 DISM 的 `/Online /English /Cleanup-Image /AnalyzeComponentStore`，展示组件存储实际大小、与 Windows 共享的大小、可回收包数及清理建议。 |
+| 安装与补丁缓存 | 分开统计 Windows Installer 的 MSI、MSP、基线缓存和其他文件。根据本机注册信息核实顶层安装包与软件的关联，按逻辑大小列出前 30 项。冲突的包单独计数。没有匹配到软件也应保留。 |
+| .NET 程序集 | 统计 Windows 下的 `assembly` 和 `Microsoft.NET\assembly`，区分原生映像、全局程序集缓存、临时数据和其他文件。保留系统管理的程序集。 |
+| 驱动仓库 | 统计 `System32\DriverStore\FileRepository`，按包展示独占空间。结合当前设备和第三方驱动登记区分在用、旧版候选、其他已登记和状态未知。旧版候选需要到驱动管理中核对，不能据此直接删除。 |
+| 驱动与更新下载 | 检查 ProgramData 下 NVIDIA Corporation 的 `NVIDIA app\UpdateFramework\ota-artifacts` 和 `Downloader`。按约定的目录和文件名识别驱动安装包，未核验数字签名，其他下载内容单列。 |
+
+**已测总占用**为五个区域的独占量之和，加上单独计量一次的共享或归属未定文件。同一区域跨分类、跨驱动包的硬链接计入该区域独占量一次。区域的关联占用包含与它有关的共享文件，不能直接相加。只在 NTFS 上测量实际分配量，跳过重解析点和离线占位项。权限不足或缺测时会标记部分结果，未找到目录与空间为零分开显示。
+
+DISM 的实际大小已经包含共享文件。DISM 的系统报告、Installer 关联软件的逻辑大小和文件占用采用不同统计范围，不能相加或直接推算可释放空间。扫描不会主动请求提权、修改目录权限或执行组件清理。DISM 忙碌、分析超时（180 秒）或输出无法识别时保留文件统计。参阅[微软组件存储分析说明](https://learn.microsoft.com/zh-cn/windows-hardware/manufacture/desktop/determine-the-actual-size-of-the-winsxs-folder?view=windows-11)。
 
 ## 应用深度清理
 
@@ -253,6 +270,8 @@ $cli = '.\target\release\dism-cli.exe'
 & $cli scan --apps
 & $cli app-space
 & $cli app-space --json
+& $cli system-space
+& $cli system-space --json
 & $cli components
 & $cli components --json
 & $cli appx inventory
@@ -274,6 +293,8 @@ $cli = '.\target\release\dism-cli.exe'
 `scan --developer --json` 可单独列出六条开发缓存规则。MCP 工具 `dismnext_scan_cleanup` 可传入 `{"scope":"developer"}`，还可以加 `rule_id` 预览其中一条规则。省略范围时仍扫描全部规则。
 
 `scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
+
+`system-space --json`、MCP 工具 `dismnext_system_space`（参数 `{}`）及桌面端 `POST /api/scans/start` 提交的 `{"kind":"system_space"}` 都返回同一结构。`usage` 为文件计量，`component` 为 DISM 分析状态和结果，`installer` 为软件关联，`drivers` 为在仓库中匹配到的第三方驱动记录。三个入口都不接受自定义路径或命令。输出可能包含本机路径和软件名称，分享前请检查。
 
 `app-space --json`、MCP 工具 `dismnext_app_space`（参数 `{}`）和桌面端 `POST /api/scans/start` 提交的 `{"kind":"app_space"}` 使用同一套只读扫描，不接受自定义路径。顶层 `allocated_bytes` 是所有应用的 `exclusive_bytes` 之和加上全局 `shared_bytes`。每个应用的 `allocated_bytes` 包含与它关联的共享量。位置明细加 `cross_category_bytes` 即为该应用的独占量。桌面端可选传 `package_hints` 补充 WindowsApps 包名。请检查 `partial` 标记和 `null` 值，分享结果前注意其中的本机路径。
 
@@ -337,5 +358,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.11.1
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.12.0
 ```

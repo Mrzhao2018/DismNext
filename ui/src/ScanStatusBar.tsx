@@ -4,6 +4,8 @@ import { useSyncExternalStore } from 'react';
 import type { ActiveScan, ScanStatusStore } from './useScanJob';
 
 const phases = {
+  inventory: { zh: '核对安装包与驱动信息', en: 'Checking Installer and driver records' },
+  component_store: { zh: '正在分析 Windows 组件存储', en: 'Analyzing the Windows component store' },
   walking: { zh: '遍历文件', en: 'Walking files' },
   sampling: { zh: '首尾采样', en: 'Sampling files' },
   hashing: { zh: '全文哈希', en: 'Hashing files' },
@@ -23,7 +25,7 @@ function describeProgress(active: ActiveScan, lang: Lang) {
     ? (lang === 'zh' ? '正在启动核对…' : 'Starting verification…')
     : (lang === 'zh' ? '正在启动扫描…' : 'Starting scan…');
   const phase = phases[progress.phase][lang];
-  if (progress.phase === 'finishing' || progress.phase === 'recycling') return phase;
+  if (['finishing', 'recycling', 'inventory', 'component_store'].includes(progress.phase)) return phase;
   const count = progress.processed_files.toLocaleString();
   const fraction = progress.total_files === null ? count : `${count} / ${progress.total_files.toLocaleString()}`;
   const targets = active.kind === 'cleanup_rules';

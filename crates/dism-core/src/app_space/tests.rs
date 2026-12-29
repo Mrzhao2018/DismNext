@@ -217,10 +217,9 @@ fn nested_and_identical_roots_are_traversed_once() {
     let progress = ScanProgress::default();
     let result = scan_profiles(vec![other, profile], &progress).unwrap();
     assert_eq!(result.file_count, 3);
-    assert_eq!(
-        serde_json::to_value(progress.snapshot()).unwrap()["processed_files"],
-        3
-    );
+    let snapshot = serde_json::to_value(progress.snapshot()).unwrap();
+    assert_eq!(snapshot["processed_files"], 3);
+    assert_eq!(snapshot["phase"], "finishing");
     assert_eq!(result.hard_link_aliases, 0);
     assert_eq!(result.allocated_bytes, Some(own + nested + shared));
     assert_eq!(result.apps[0].locations.len(), 2);

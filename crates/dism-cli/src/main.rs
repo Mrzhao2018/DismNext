@@ -23,6 +23,7 @@ use std::time::Instant;
 
 mod app_space;
 mod diskmap;
+mod system_space;
 mod tools;
 
 #[derive(Parser)]
@@ -48,6 +49,11 @@ enum Commands {
     },
     /// Inventory installed Windows SDK, Python, .NET, CUDA and cuDNN versions (read-only)
     Components {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Diagnose Windows storage, Installer, .NET and drivers (read-only)
+    SystemSpace {
         #[arg(long)]
         json: bool,
     },
@@ -255,6 +261,16 @@ fn main() -> Result<()> {
     let snap_mgr = SnapshotManager::user_default();
 
     match cli.command {
+        Commands::SystemSpace { json } => {
+            let report = dism_core::system_space::scan_system_space(
+                &dism_core::scan_progress::ScanProgress::default(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                system_space::write_report(io::stdout().lock(), &report)?;
+            }
+        }
         Commands::AppSpace { json } => {
             let report = dism_core::app_space::scan_app_space(
                 &dism_core::scan_progress::ScanProgress::default(),
@@ -989,6 +1005,19 @@ fn fmt_scope(s: &Option<ScopeStatus>) -> String {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn system_space_accepts_only_the_output_format() {
+        assert!(matches!(
+            Cli::try_parse_from(["dism-cli", "system-space", "--json"])
+                .unwrap()
+                .command,
+            Commands::SystemSpace { json: true }
+        ));
+        for arg in [r"C:\other", "--execute", "--path", "--clean"] {
+            assert!(Cli::try_parse_from(["dism-cli", "system-space", arg]).is_err());
+        }
+    }
 
     #[test]
     fn app_space_accepts_only_the_output_format() {

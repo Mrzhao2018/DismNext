@@ -1,6 +1,7 @@
 //! Read-only NTFS accounting for the built-in application profiles.
 //! Paths shown in the output are labels, never a list of cleanup candidates.
 mod profiles;
+pub(crate) mod system;
 #[cfg(test)]
 mod tests;
 
@@ -27,8 +28,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 #[derive(Debug, Serialize)]
-pub struct AppSpaceReport {
-    pub apps: Vec<AppSpaceApp>,
+pub struct AppSpaceReport<K = Category> {
+    pub apps: Vec<AppSpaceApp<K>>,
     /// Deduplicated across all applications. Includes shared_bytes once.
     pub allocated_bytes: Option<u64>,
     pub shared_bytes: Option<u64>,
@@ -38,7 +39,7 @@ pub struct AppSpaceReport {
 }
 
 #[derive(Debug, Serialize)]
-pub struct AppSpaceApp {
+pub struct AppSpaceApp<K = Category> {
     pub id: String,
     pub name: String,
     /// Footprint of this app, including every shared file it references once.
@@ -51,13 +52,13 @@ pub struct AppSpaceApp {
     pub shared_bytes: Option<u64>,
     pub partial: bool,
     pub rule_ids: Vec<String>,
-    pub locations: Vec<AppSpaceLocation>,
+    pub locations: Vec<AppSpaceLocation<K>>,
 }
 
 #[derive(Debug, Serialize)]
-pub struct AppSpaceLocation {
+pub struct AppSpaceLocation<K = Category> {
     pub path: PathBuf,
-    pub category: Category,
+    pub category: K,
     /// This row's contribution to exclusive_bytes, excluding other rows.
     pub allocated_bytes: Option<u64>,
     pub partial: bool,
@@ -74,17 +75,35 @@ pub enum Category {
     Protected,
 }
 
-struct Profile {
+struct Profile<K = Category> {
     id: &'static str,
     name: &'static str,
     rule_ids: Vec<&'static str>,
-    roots: Vec<Root>,
+    roots: Vec<Root<K>>,
     partial: bool,
 }
 
-struct Root {
+struct Root<K = Category> {
     path: PathBuf,
-    category: Category,
+    category: K,
+}
+
+// Only trusted, in-crate profiles can choose a root or assign a grouping key.
+// The walker and file-identity accounting are identical for both reports.
+trait Group: Copy + Ord + std::hash::Hash {
+    fn classify(id: &str, root: &Root<Self>, relative: &Path) -> Option<(Self, PathBuf)>;
+    fn track_top_level(_id: &str) -> bool {
+        false
+    }
+    fn separate_locations(self) -> bool {
+        false
+    }
+}
+
+impl Group for Category {
+    fn classify(id: &str, root: &Root<Self>, relative: &Path) -> Option<(Self, PathBuf)> {
+        profiles::classify(id, root, relative)
+    }
 }
 
 fn skip_attrs(attrs: u32) -> bool {
@@ -133,9 +152,9 @@ struct Claim {
     location: usize,
 }
 
-struct Location {
+struct Location<K> {
     app: usize,
-    row: AppSpaceLocation,
+    row: AppSpaceLocation<K>,
 }
 
 struct LinkedFile {
@@ -152,10 +171,9 @@ struct AppTotals {
     cross_category: u64,
 }
 
-#[derive(Default)]
-struct Inventory {
-    locations: Vec<Location>,
-    location_ids: HashMap<(usize, Category, PathBuf), usize>,
+struct Inventory<K = Category> {
+    locations: Vec<Location<K>>,
+    location_ids: HashMap<(usize, K, PathBuf), usize>,
     links: HashMap<FileIdentity, LinkedFile>,
     file_count: usize,
     aliases: usize,
@@ -163,8 +181,22 @@ struct Inventory {
     app_totals: Vec<AppTotals>,
 }
 
-impl Inventory {
-    fn location(&mut self, app: usize, category: Category, path: &Path) -> usize {
+impl<K> Default for Inventory<K> {
+    fn default() -> Self {
+        Self {
+            locations: Vec::new(),
+            location_ids: HashMap::new(),
+            links: HashMap::new(),
+            file_count: 0,
+            aliases: 0,
+            shared: 0,
+            app_totals: Vec::new(),
+        }
+    }
+}
+
+impl<K: Group> Inventory<K> {
+    fn location(&mut self, app: usize, category: K, path: &Path) -> usize {
         *self
             .location_ids
             .entry((app, category, normalize_win_path(path)))
@@ -235,9 +267,11 @@ impl Inventory {
                     self.app_totals[app].shared += bytes;
                 }
             }
-        } else if ids
-            .iter()
-            .any(|&id| self.locations[id].row.category != first.row.category)
+        } else if ids.len() > 1
+            && (first.row.category.separate_locations()
+                || ids
+                    .iter()
+                    .any(|&id| self.locations[id].row.category != first.row.category))
         {
             // Every link belongs to this app, but no single category owns it.
             self.app_totals[first.app].cross_category += bytes;
@@ -252,8 +286,11 @@ impl Inventory {
         }
     }
 
-    fn finish(mut self, profiles: Vec<Profile>, progress: &ScanProgress) -> Result<AppSpaceReport> {
-        progress.set_phase(ScanPhase::Finishing, None);
+    fn finish(
+        mut self,
+        profiles: Vec<Profile<K>>,
+        progress: &ScanProgress,
+    ) -> Result<AppSpaceReport<K>> {
         for group in std::mem::take(&mut self.links).into_values() {
             progress.check()?;
             if group.changed {
@@ -268,7 +305,7 @@ impl Inventory {
                 group.changed || group.observed != group.expected,
             );
         }
-        let mut rows: Vec<Vec<AppSpaceLocation>> = profiles.iter().map(|_| Vec::new()).collect();
+        let mut rows: Vec<Vec<AppSpaceLocation<K>>> = profiles.iter().map(|_| Vec::new()).collect();
         for Location { app, mut row } in self.locations {
             if !row.partial {
                 row.allocated_bytes.get_or_insert(0);
@@ -279,10 +316,6 @@ impl Inventory {
         let mut apps = Vec::new();
         for (index, (profile, mut locations)) in profiles.into_iter().zip(rows).enumerate() {
             progress.check()?;
-            partial |= profile.partial;
-            if locations.is_empty() {
-                continue;
-            }
             locations.sort_by(|a, b| {
                 b.allocated_bytes
                     .cmp(&a.allocated_bytes)
@@ -309,7 +342,6 @@ impl Inventory {
                 locations,
             });
         }
-        apps.sort_by_key(|app| Reverse(app.exclusive_bytes));
         let known = !partial || apps.iter().any(|app| app.allocated_bytes.is_some());
         let exclusive = apps
             .iter()
@@ -346,28 +378,35 @@ fn directory(path: &Path) -> std::io::Result<(fs::File, FileIdentity)> {
     Ok((handle, id))
 }
 
-struct Walker<'a> {
-    profiles: &'a [Profile],
+struct Walker<'a, K> {
+    profiles: &'a [Profile<K>],
     progress: &'a ScanProgress,
     roots: HashMap<FileIdentity, Vec<Claim>>,
     visited: HashSet<FileIdentity>,
-    inventory: Inventory,
+    inventory: Inventory<K>,
 }
 
-impl Walker<'_> {
+impl<K: Group> Walker<'_, K> {
     fn flush(&mut self, scope: &Scope, batch: &mut Vec<(PathBuf, u32)>) -> Result<()> {
-        let readings = batch
-            .par_iter()
-            .with_min_len(128)
-            .map(|(path, attrs)| {
-                self.progress.check()?;
-                let reading = AllocationScan::measure_file_with_links(path, *attrs);
-                self.progress.file_processed();
-                Ok(reading)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        const MIN_CHUNK: usize = 128;
+        let measure = |(path, attrs): &(PathBuf, u32)| {
+            self.progress.check()?;
+            let reading = AllocationScan::measure_file_with_links(path, *attrs);
+            self.progress.file_processed();
+            Ok(reading)
+        };
+        // Rayon cannot split a batch into two chunks below this threshold.
+        let readings: Result<Vec<_>> = if batch.len() < 2 * MIN_CHUNK {
+            batch.iter().map(measure).collect()
+        } else {
+            batch
+                .par_iter()
+                .with_min_len(MIN_CHUNK)
+                .map(measure)
+                .collect()
+        };
         let mut ids = Vec::with_capacity(scope.len());
-        for ((path, _), reading) in batch.drain(..).zip(readings) {
+        for ((path, _), reading) in batch.drain(..).zip(readings?) {
             self.progress.check()?;
             self.classify_locations(scope, &path, &mut ids)?;
             self.inventory.record(&ids, reading);
@@ -386,7 +425,7 @@ impl Walker<'_> {
             let profile = &self.profiles[claim.app];
             let root = &profile.roots[claim.root];
             let relative = path.strip_prefix(base)?;
-            let location = match profiles::classify(profile.id, root, relative) {
+            let location = match K::classify(profile.id, root, relative) {
                 Some((category, dir))
                     if dir.components().all(|c| matches!(c, Component::Normal(_)))
                         && relative
@@ -427,6 +466,9 @@ impl Walker<'_> {
 
     fn walk(&mut self, root: PathBuf, expected: FileIdentity) -> Result<()> {
         let owners = &self.roots[&expected];
+        let track_top_level = owners
+            .iter()
+            .any(|claim| K::track_top_level(self.profiles[claim.app].id));
         let mut dirs = vec![(
             root.clone(),
             Scope::new(owners.iter().map(|c| (*c, root.clone())).collect()),
@@ -464,6 +506,10 @@ impl Walker<'_> {
                 self.incomplete(&scope, &dir, true)?;
                 continue;
             };
+            if track_top_level && dir.parent() == Some(&root) {
+                // Retain empty package directories as measured zero, too.
+                self.classify_locations(&scope, &dir.join("_"), &mut Vec::new())?;
+            }
             for entry in listing {
                 self.progress.check()?;
                 let Ok(entry) = entry else {
@@ -498,7 +544,18 @@ impl Walker<'_> {
     }
 }
 
-fn scan_profiles(mut profiles: Vec<Profile>, progress: &ScanProgress) -> Result<AppSpaceReport> {
+fn scan_profiles(profiles: Vec<Profile>, progress: &ScanProgress) -> Result<AppSpaceReport> {
+    let mut report = scan_grouped(profiles, progress)?;
+    progress.set_phase(ScanPhase::Finishing, None);
+    report.apps.retain(|app| !app.locations.is_empty());
+    report.apps.sort_by_key(|app| Reverse(app.exclusive_bytes));
+    Ok(report)
+}
+
+fn scan_grouped<K: Group>(
+    mut profiles: Vec<Profile<K>>,
+    progress: &ScanProgress,
+) -> Result<AppSpaceReport<K>> {
     let mut inventory = Inventory {
         app_totals: vec![AppTotals::default(); profiles.len()],
         ..Inventory::default()

@@ -18,6 +18,7 @@ import { calculateRecommendedBytes, scopeForRule } from './cleanupSelection';
 const SpaceRecycleView = lazy(() =>
   import('./views/SpaceRecycleView').then((m) => ({ default: m.SpaceRecycleView }))
 );
+const SystemSpaceView = lazy(() => import('./views/SystemSpaceView'));
 const AppSpaceView = lazy(() => import('./views/AppSpaceView'));
 const OptimizationView = lazy(() =>
   import('./views/OptimizationView').then((m) => ({ default: m.OptimizationView }))
@@ -265,12 +266,21 @@ const AppShell: React.FC<{
                   await handleScan(cleanupScope);
                 }}
                 onSystemTaskDone={async (sys) => {
+                  invalidateStorage();
                   setScopedScans({});
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev));
                   setCleanupData((prev) => prev && { ...prev, summary: null });
                   await handleScan();
                 }}
               />
+            </Suspense>
+          </div>
+        )}
+        {visitedTabs.has('systemspace') && (
+          <div hidden={tab !== 'systemspace'} style={{ height: '100%' }}>
+            <Suspense fallback={viewLoading}>
+              <SystemSpaceView lang={lang} revision={storageRevision} isAdmin={!!sysPayload?.system.is_admin}
+                onOpenRule={openRule} onManage={openDestination} />
             </Suspense>
           </div>
         )}
@@ -340,7 +350,7 @@ const AppShell: React.FC<{
           )}
           {tab === 'cleanup' ? (cleanupEntries === null ? cleanupFeedback(cleanup.error) : null
           ) : tab === 'diskmap' ? null : tab === 'drivers' ? (
-            <DriverView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
+            <DriverView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} onStorageChanged={invalidateStorage} />
           ) : tab === 'startup' ? (
             <StartupView lang={lang} isAdmin={Boolean(sysPayload?.system.is_admin)} />
           ) : tab === 'optimize' ? optGroups === null ? resourceFeedback(

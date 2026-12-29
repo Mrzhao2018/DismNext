@@ -6,7 +6,7 @@ import {
 import {
   AppsRegular, ArrowRightRegular, BroomRegular, CheckmarkRegular,
   ChevronDownRegular, ChevronRightRegular, DataPieRegular, DataBarHorizontalRegular, DeveloperBoardRegular,
-  DismissRegular, HistoryRegular, HomeRegular, NavigationRegular, PanelLeftRegular,
+  DismissRegular, HistoryRegular, HardDriveRegular, HomeRegular, NavigationRegular, PanelLeftRegular,
   PuzzlePieceRegular, RocketRegular, SearchRegular, SettingsRegular,
   ShieldCheckmarkRegular, ShieldPersonRegular, SlideTextRegular, ToolboxRegular,
   WeatherMoonRegular, WeatherSunnyRegular,
@@ -20,6 +20,7 @@ import './workspace.css';
 
 const icons = {
   dashboard: HomeRegular, cleanup: BroomRegular, diskmap: DataPieRegular, appspace: DataBarHorizontalRegular,
+  systemspace: HardDriveRegular,
   startup: RocketRegular, appx: AppsRegular, drivers: DeveloperBoardRegular,
   features: PuzzlePieceRegular, optimize: SettingsRegular, snapshots: HistoryRegular,
   rescue: ToolboxRegular,

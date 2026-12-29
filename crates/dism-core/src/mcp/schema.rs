@@ -12,6 +12,12 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "dismnext_system_space",
+            "description": "Read-only Windows storage diagnostics. Measures fixed system directories and hard links, associates installer and driver records, and runs DISM /AnalyzeComponentStore only if already elevated. No cleanup or elevation. Reports can include local paths and installed software. Shared bytes count once globally. Do not infer cleanup savings from these figures.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true }
+        }),
+        json!({
             "name": "dismnext_app_space",
             "description": "Read-only NTFS space inventory for supported local apps. Reports exclusive and shared allocation, local paths, related cleanup rule IDs and partial coverage. Location rows plus cross_category_bytes make up exclusive_bytes. App totals may overlap, so use the deduplicated overall total. These sizes do not predict cleanup savings.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },

@@ -176,6 +176,15 @@ fn dispatch_tool_call(
     let sys = SystemInfo::collect();
 
     match name {
+        "dismnext_system_space" => {
+            anyhow::ensure!(
+                args.as_object().is_some_and(|o| o.is_empty()),
+                "System space diagnostics take no arguments"
+            );
+            Ok(serde_json::to_value(
+                crate::system_space::scan_system_space(progress)?,
+            )?)
+        }
         "dismnext_app_space" => {
             anyhow::ensure!(
                 args.as_object().is_some_and(|o| o.is_empty()),
@@ -799,7 +808,10 @@ mod tests {
         });
         let resp = handle_mcp_request(&req, &catalog).expect("tools/list returns response");
         let tools = resp["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 23);
+        assert!(tools.iter().any(|t| t["name"] == "dismnext_system_space"
+            && t["annotations"]["readOnlyHint"] == true
+            && t["inputSchema"]["additionalProperties"] == false));
         assert!(tools.iter().any(|t| t["name"] == "dismnext_app_space"
             && t["annotations"]["readOnlyHint"] == true
             && t["inputSchema"]["properties"] == json!({})
@@ -818,6 +830,20 @@ mod tests {
         for t in tools {
             assert!(t["name"].as_str().unwrap().starts_with("dismnext_"));
             assert_eq!(t["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn system_space_refuses_paths_or_commands() {
+        let catalog = test_catalog();
+        for args in [
+            json!({"path":r"C:\example"}),
+            json!({"execute":true}),
+            json!({"args":["/StartComponentCleanup"]}),
+        ] {
+            let req = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dismnext_system_space","arguments":args}});
+            let result = handle_mcp_request(&req, &catalog).unwrap();
+            assert_eq!(result["result"]["isError"], true);
         }
     }
 

@@ -603,6 +603,8 @@ try {
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files $start.Environment['LOCALAPPDATA']
+        $null = Invoke-CleanupPost "$baseUrl/api/scans/start" @{kind='system_space'; path=$scratch} 400
+        $null = Invoke-CleanupPost "$baseUrl/api/scans/start" @{kind='system_space'; execute=$true} 400
         $storage = New-AppSpaceFixture $start $profileDir
         $null = Invoke-CleanupPost "$baseUrl/api/scans/start" @{kind='app_space'; path=$scratch} 400
         $extra = Invoke-CleanupPost "$baseUrl/api/scans/start" @{

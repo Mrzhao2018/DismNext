@@ -45,6 +45,8 @@ pub struct DriverPackageInfo {
     #[serde(default)]
     pub cleanup_status: DriverCleanupStatus,
     #[serde(skip)]
+    repo_verified: bool,
+    #[serde(skip)]
     version_rank: u64,
     #[serde(skip)]
     date_filetime: u64,
@@ -101,6 +103,24 @@ pub fn list_drivers() -> Vec<DriverPackageInfo> {
 }
 
 pub(crate) fn compute_drivers_uncached() -> Vec<DriverPackageInfo> {
+    read_driver_packages(None)
+}
+
+/// Use the same device and version evidence as Driver Manager. The diagnostic
+/// walker measures allocation itself, so do not traverse the repository again.
+pub(crate) fn diagnostic_driver_metadata(
+    progress: &crate::scan_progress::ScanProgress,
+    measured: &HashSet<String>,
+) -> Result<Vec<DriverPackageInfo>> {
+    progress.check()?;
+    let result = read_driver_packages(Some((progress, measured)));
+    progress.check()?;
+    Ok(result)
+}
+
+fn read_driver_packages(
+    diagnostics: Option<(&crate::scan_progress::ScanProgress, &HashSet<String>)>,
+) -> Vec<DriverPackageInfo> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let Ok(pkg_root) = hklm.open_subkey_with_flags(DRIVER_PACKAGES_KEY, KEY_READ) else {
         return Vec::new();
@@ -111,6 +131,9 @@ pub(crate) fn compute_drivers_uncached() -> Vec<DriverPackageInfo> {
 
     let mut raw_entries = Vec::new();
     for repo_folder in pkg_root.enum_keys().flatten() {
+        if diagnostics.is_some_and(|(progress, _)| progress.is_cancelled()) {
+            return Vec::new();
+        }
         let Ok(sk) = pkg_root.open_subkey_with_flags(&repo_folder, KEY_READ) else {
             continue;
         };
@@ -164,7 +187,13 @@ pub(crate) fn compute_drivers_uncached() -> Vec<DriverPackageInfo> {
         .into_par_iter()
         .map(|raw| {
             let repo_path = file_repo_base.join(&raw.repo_folder);
-            let measured = dir_size_bytes(&repo_path);
+            let (measured, repo_verified) = if let Some((_, folders)) = diagnostics {
+                (0, folders.contains(&raw.repo_folder.to_ascii_lowercase()))
+            } else {
+                let bytes = dir_size_bytes(&repo_path);
+                // A registry FileSize fallback cannot establish a package exists.
+                (bytes, bytes > 0)
+            };
             let size_bytes = if measured > 0 {
                 measured
             } else {
@@ -187,6 +216,7 @@ pub(crate) fn compute_drivers_uncached() -> Vec<DriverPackageInfo> {
                 is_outdated_duplicate: false,
                 newer_version: None,
                 cleanup_status: DriverCleanupStatus::Unknown,
+                repo_verified,
                 version_rank: raw.version_rank,
                 date_filetime: raw.date_filetime,
                 published_num: raw.published_num,
@@ -507,14 +537,32 @@ fn read_driver_descriptors(pkg_key: &RegKey) -> io::Result<HashSet<String>> {
 
 fn mark_outdated_duplicates(items: &mut [DriverPackageInfo], in_use: Option<&HashSet<u32>>) {
     let mut groups: HashMap<(String, String, String), Vec<usize>> = HashMap::new();
+    let mut folders = HashMap::new();
+    let mut published = HashMap::new();
+    for item in items.iter() {
+        *folders
+            .entry(item.repo_folder.to_ascii_lowercase())
+            .or_insert(0) += 1;
+        *published.entry(item.published_num).or_insert(0) += 1;
+    }
     for (idx, item) in items.iter_mut().enumerate() {
         item.is_outdated_duplicate = false;
         item.newer_version = None;
+        // Never compare against a stale or ambiguous registration. A truncated
+        // version blob can carry a valid class GUID but decodes to rank zero.
+        let verified = item.repo_verified
+            && item.version_rank != 0
+            && !item.date.is_empty()
+            && folders[&item.repo_folder.to_ascii_lowercase()] == 1
+            && published[&item.published_num] == 1;
         item.cleanup_status = match in_use {
             Some(packages) if packages.contains(&item.published_num) => DriverCleanupStatus::InUse,
-            Some(_) if !item.hw_descriptors.is_empty() => DriverCleanupStatus::Other,
+            Some(_) if verified && !item.hw_descriptors.is_empty() => DriverCleanupStatus::Other,
             _ => DriverCleanupStatus::Unknown,
         };
+        if !verified {
+            continue;
+        }
         let key = (
             item.provider.trim().to_ascii_lowercase(),
             item.original_name.trim().to_ascii_lowercase(),
@@ -678,7 +726,9 @@ fn resolve_class_name(guid: &str, reg_map: &HashMap<String, String>) -> String {
 }
 
 fn dir_size_bytes(dir: &Path) -> u64 {
-    if !dir.is_dir() {
+    if !dir.symlink_metadata().is_ok_and(|meta| {
+        meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    }) {
         return 0;
     }
     let mut total = 0u64;
@@ -826,9 +876,10 @@ mod tests {
                 is_outdated_duplicate: false,
                 newer_version: None,
                 cleanup_status: DriverCleanupStatus::Unknown,
+                repo_verified: true,
                 version_rank: rank,
                 date_filetime: 100,
-                published_num: 1,
+                published_num: parse_oem_inf_number(pub_name).unwrap(),
                 hw_descriptors: hw.iter().map(|s| s.to_string()).collect(),
             };
 
@@ -871,6 +922,31 @@ mod tests {
         assert!(list[1].is_outdated_duplicate);
         assert!(!list[2].is_outdated_duplicate);
         assert!(!list[3].is_outdated_duplicate);
+        for index in [0, 1] {
+            let mut pair = list[..2].to_vec();
+            pair[index].repo_verified = false;
+            mark_outdated_duplicates(&mut pair, Some(&HashSet::new()));
+            assert_eq!(pair[index].cleanup_status, DriverCleanupStatus::Unknown);
+            assert!(!pair[1].is_outdated_duplicate && pair[1].newer_version.is_none());
+            pair[index].repo_verified = true;
+            pair[index].version_rank = decode_driver_version_blob(&[0; 39]).3;
+            mark_outdated_duplicates(&mut pair, Some(&HashSet::new()));
+            assert_eq!(pair[index].cleanup_status, DriverCleanupStatus::Unknown);
+            assert!(!pair[1].is_outdated_duplicate && pair[1].newer_version.is_none());
+        }
+        for same_folder in [false, true] {
+            let mut conflict = list[..2].to_vec();
+            let mut duplicate = conflict[0].clone();
+            if same_folder {
+                duplicate.repo_folder.make_ascii_uppercase();
+                duplicate.published_num = 999;
+            } else {
+                duplicate.repo_folder = "another_folder".into();
+            }
+            conflict.push(duplicate);
+            mark_outdated_duplicates(&mut conflict, Some(&HashSet::new()));
+            assert!(!conflict[1].is_outdated_duplicate && conflict[1].newer_version.is_none());
+        }
         let mut missing_descriptors = list[1].clone();
         missing_descriptors.published_num = 500;
         missing_descriptors.hw_descriptors.clear();

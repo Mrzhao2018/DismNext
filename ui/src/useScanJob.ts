@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, AppSpaceReport, CleanupScanPayload, DeveloperComponentReport, DiskAnalysisReport, DuplicateScanReport, PathRecyclePayload, PathRecyclePreview, ScanProgress, ScanRequest, WindowsAppsReport } from './api';
+import { api, AppSpaceReport, SystemSpaceReport, CleanupScanPayload, DeveloperComponentReport, DiskAnalysisReport, DuplicateScanReport, PathRecyclePayload, PathRecyclePreview, ScanProgress, ScanRequest, WindowsAppsReport } from './api';
 
 interface ScanResults {
   app_space: AppSpaceReport;
+  system_space: SystemSpaceReport;
   disk_analysis: DiskAnalysisReport;
   duplicate_files: DuplicateScanReport;
   cleanup_rules: CleanupScanPayload;

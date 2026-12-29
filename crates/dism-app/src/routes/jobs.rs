@@ -32,8 +32,13 @@ struct AppSpaceRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemSpaceRequest {}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ScanRequest {
+    SystemSpace(SystemSpaceRequest),
     AppSpace(AppSpaceRequest),
     DeveloperComponents,
     WindowsApps {
@@ -108,6 +113,7 @@ pub(super) fn handle(
                 ScanRequest::DuplicateFiles { .. } => ScanLane::Duplicates,
                 ScanRequest::CleanupRules { .. } => ScanLane::CleanupRules,
                 ScanRequest::AppSpace(_) => ScanLane::AppSpace,
+                ScanRequest::SystemSpace(_) => ScanLane::SystemSpace,
                 ScanRequest::DeveloperComponents => ScanLane::DeveloperComponents,
                 ScanRequest::WindowsApps { .. } => ScanLane::WindowsApps,
                 ScanRequest::RecycleReview { .. } | ScanRequest::RecyclePath(_) => {
@@ -116,6 +122,10 @@ pub(super) fn handle(
             };
             let app = Arc::clone(state);
             let id = state.scan_jobs.start(lane, move |progress| match payload {
+                ScanRequest::SystemSpace(_) => {
+                    let report = dism_core::system_space::scan_system_space(progress)?;
+                    Ok(serde_json::to_value(report)?)
+                }
                 ScanRequest::AppSpace(req) => {
                     let report = dism_core::app_space::scan_app_space_with_hints(progress, &req.package_hints)?;
                     Ok(serde_json::to_value(report)?)
@@ -306,6 +316,24 @@ pub(super) fn run_maintenance(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn system_space_has_no_targets_or_maintenance_flags() {
+        assert!(matches!(
+            serde_json::from_value::<ScanRequest>(json!({"kind":"system_space"})),
+            Ok(ScanRequest::SystemSpace(_))
+        ));
+        for extra in [
+            json!({"path":r"C:\other"}),
+            json!({"package_hints":[]}),
+            json!({"execute":true}),
+            json!({"args":["/StartComponentCleanup"]}),
+        ] {
+            let mut req = extra;
+            req["kind"] = json!("system_space");
+            assert!(serde_json::from_value::<ScanRequest>(req).is_err());
+        }
+    }
 
     #[test]
     fn app_space_only_scans_the_builtin_inventory() {

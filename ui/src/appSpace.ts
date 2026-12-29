@@ -32,7 +32,7 @@ export function size(value: number | null) {
   return value === null ? '—' : formatBytes(value);
 }
 
-export function exclusiveTotal(report: AppSpaceReport) {
+export function exclusiveTotal(report: Pick<AppSpaceReport, 'allocated_bytes' | 'shared_bytes'>) {
   if (report.allocated_bytes === null || report.shared_bytes === null) return null;
   const exclusive = report.allocated_bytes - report.shared_bytes;
   return exclusive >= 0 ? exclusive : null;

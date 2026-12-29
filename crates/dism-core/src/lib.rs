@@ -29,6 +29,7 @@ pub mod startup;
 mod storage;
 pub mod sysinfo;
 pub mod systasks;
+pub mod system_space;
 pub mod system_tools;
 mod ttl_cache;
 pub mod uninstaller;

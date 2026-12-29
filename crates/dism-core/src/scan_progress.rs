@@ -14,6 +14,8 @@ const COMMITTING: u8 = 2;
 pub enum ScanPhase {
     #[default]
     Walking,
+    Inventory,
+    ComponentStore,
     Sampling,
     Hashing,
     Finishing,
