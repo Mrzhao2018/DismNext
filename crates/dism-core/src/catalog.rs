@@ -1010,6 +1010,21 @@ mod tests {
     }
 
     #[test]
+    fn assembly_stores_are_not_custom_cleanup_roots() {
+        for root in [
+            r"%SystemRoot%\assembly",
+            r"%SystemRoot%\assembly\NativeImages_v*",
+            r"%SystemRoot%\assembly\temp\*",
+            r"%SystemRoot%\Microsoft.NET\assembly\GAC_*",
+        ] {
+            assert!(
+                validate_custom_action(root, &["*".into()]).is_err(),
+                "{root}"
+            );
+        }
+    }
+
+    #[test]
     fn test_custom_rule_validation_and_persistence_sandbox() {
         let base =
             std::env::temp_dir().join(format!("dismnext_custom_rule_{}", std::process::id()));

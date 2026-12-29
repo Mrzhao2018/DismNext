@@ -9,6 +9,7 @@ import { api, pickText, type AppSpaceApp, type AppSpaceReport, type CleanupHisto
 import { appActivity, appTypes, categoryBytes, categoryNames, exclusiveTotal, rankApps, relatedRules, size,
   spaceBreakdown, spaceLabel } from '../appSpace';
 import { cleanupDelta, cleanupTime, summarizeCleanupHistory } from '../cleanupHistory';
+import { usePackageImport } from '../usePackageImport';
 import { ScanStatusBar } from '../ScanStatusBar';
 import { useScanJob } from '../useScanJob';
 import { CleanupHistoryDialog } from './CleanupHistoryDialog';
@@ -23,7 +24,7 @@ type Props = {
   onManage: (mode: 'windows_apps' | 'win32', query: string) => void;
 };
 type Sort = 'exclusive' | 'cache' | 'name';
-type Snapshot = { data: AppSpaceReport; time: string; revision: number };
+type Snapshot = { data: AppSpaceReport; time: string; revision: number; fromCsv: boolean };
 
 function AppMark({ id }: { id: string }) {
   const brand = appTypes[id];
@@ -100,10 +101,12 @@ export function AppSpaceDetails({ app, history, lang, rules, onManage, onOpenRul
     <div className="as-legend">
       {breakdown.map(({ kind, bytes, color, ...names }) => {
         const text = <><i style={{ background: color }}/><span>{names[lang]}</span><strong>{size(bytes)}</strong></>;
-        return kind === 'shared' ? <div key={kind}>{text}</div>
+        return kind === 'shared' || kind === 'cross' ? <div key={kind}>{text}</div>
           : <button key={kind} type="button" aria-pressed={kind === category} onClick={() => setCategory(kind === category ? null : kind)}>{text}</button>;
       })}
     </div>
+    {!!app.cross_category_bytes && <small>{zh ? '应用内跨分类的硬链接只计一次，已包含在该应用的独占量中，不重复分配到各目录。'
+      : 'Links across categories in one app count once in its exclusive size, separately from location totals.'}</small>}
     <small>{zh ? '点击分类筛选下方位置。共享项只计入总量一次，占用大小不能用于估算可释放空间。'
       : 'Choose a category to filter locations. Shared files count once in the total. Size does not predict space reclaimed.'}</small>
 
@@ -185,27 +188,43 @@ export default function AppSpaceView({ lang, visible, revision, rules, onManage,
     return () => { live = false; };
   }, [data, visible, historyOpen, revision]);
 
-  const measure = async () => {
-    if (scan.active) return;
+  const csv = usePackageImport(lang);
+  const measure = async (file?: File) => {
+    if (scan.active || csv.reading) return;
     setError('');
     try {
-      const result = await scan.run({ kind: 'app_space' });
+      const names = file ? await csv.read(file) : undefined;
+      if (file && !names) return;
+      const result = await scan.run({ kind: 'app_space', package_hints: names });
       if (result) {
-        setSnapshot({ data: result, time: new Date().toISOString(), revision });
+        setSnapshot({ data: result, time: new Date().toISOString(), revision, fromCsv: !!file });
         setSearch('');
       }
     } catch (e) { setError(String(e)); }
   };
 
-  const scanButton = <Button appearance="primary" disabled={!!scan.active} onClick={() => void measure()}
+  const scanButton = <div className="as-actions">
+    <Button appearance="primary" disabled={!!scan.active || csv.reading} onClick={() => void measure()}
     icon={scan.active ? <Spinner size="tiny" /> : data ? <ArrowClockwiseRegular /> : <SearchRegular />}>
     {scan.active ? (zh ? '正在扫描…' : 'Scanning…') : data ? (zh ? '重新扫描' : 'Rescan') : (zh ? '扫描应用占用' : 'Scan app storage')}
-  </Button>;
+    </Button>
+    <input hidden accept=".csv,text/csv" type="file" ref={csv.fileInput} onChange={(event) => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) void measure(file);
+    }} />
+    {csv.reading ? <Button icon={<Spinner size="tiny" />} onClick={csv.abort}>{zh ? '取消读取' : 'Cancel reading'}</Button>
+      : <Button disabled={!!scan.active} onClick={() => csv.fileInput.current?.click()}
+        title={zh ? '仅在本机提取 WinDirStat CSV 中的 WindowsApps 包名，再核对当前安装目录。' : 'Read WindowsApps names locally from WinDirStat CSV and check current folders.'}>
+        {zh ? '从 CSV 补充扫描' : 'Scan with CSV'}
+      </Button>}
+  </div>;
 
   return <div className="as-root">
     {snapshot ? <div className="as-line as-tools">
       <div className="as-heading"><Badge appearance="tint" color="brand">{zh ? '只读' : 'Read only'}</Badge>
-        <span>{(zh ? '扫描于 ' : 'Scanned ') + cleanupTime(snapshot.time, lang)}</span></div>
+        <span>{(zh ? '扫描于 ' : 'Scanned ') + cleanupTime(snapshot.time, lang)}
+          {snapshot.fromCsv && (zh ? ' · 已使用 CSV 包名' : ' · CSV hints used')}</span></div>
       {scanButton}
     </div> : <Introduction lang={lang}>{scanButton}</Introduction>}
     {(scan.active || scan.cancelled) && <ScanStatusBar store={scan.statusStore} cancel={scan.cancel} cancelled={scan.cancelled} lang={lang} />}
@@ -216,8 +235,8 @@ export default function AppSpaceView({ lang, visible, revision, rules, onManage,
     {data && <>
       <Overview data={data} lang={lang} />
       {data.partial && <div className="as-warning" role="status">
-        {zh ? '部分目录不可读或无法测量。总量仅包含已测文件，未找到的应用不会列出。'
-          : 'Some folders could not be measured. Totals cover measured files only. Apps without known locations are omitted.'}
+        {zh ? '部分目录不可读或无法测量。总量仅包含已测文件，可用 WinDirStat CSV 补充 WindowsApps 包名，再核对本机目录。'
+          : 'Some folders could not be measured. Totals cover measured files only. Use WinDirStat CSV to recheck known WindowsApps folders.'}
       </div>}
       {!data.apps.length ? <p className="as-surface as-blank">{zh ? '未在已知位置找到应用。可在空间分析中查看自定义安装目录。'
         : 'No known app folders found. Use Disk analysis to check custom locations.'}</p>

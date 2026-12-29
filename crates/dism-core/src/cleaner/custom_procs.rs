@@ -14,6 +14,7 @@ pub fn is_deferred_system_task_proc(proc_name: &str) -> bool {
         "BuiltinComponentCleanup"
             | "BuiltinInstallerCleanup"
             | "BuiltinInstallerBaseline"
+            | "BuiltinAssemblyInventory"
             | "BuiltinCompactOs"
             | "BuiltinHardLinkMerge"
             | "BuiltinAppxCleanup"
@@ -116,6 +117,14 @@ pub(super) fn handle_custom_proc(
             *system_task_hint = Some(LocalizedText {
                 zh: "检测到 $PatchCache$ 基线缓存目录。此项只读，目录及其中的文件全部保留。".into(),
                 en: "The $PatchCache$ baseline directory is present. This check is read-only. All contents are retained.".into(),
+            });
+        }
+        "BuiltinAssemblyInventory" => {
+            *is_system_task = true;
+            *system_task_proc = Some(proc_name.to_string());
+            *system_task_hint = Some(LocalizedText {
+                zh: ".NET 程序集目录只读。共享程序集、本机映像和维护临时文件均保留，不计入可清理空间。".into(),
+                en: ".NET assembly directories are read-only. Shared assemblies, native images and servicing files are excluded from cleanup estimates and deletion.".into(),
             });
         }
         "BuiltinComponentCleanup" => {

@@ -1,4 +1,4 @@
-use crate::win_util::{normalize_win_path, windows_dir_or_default};
+use crate::win_util::{in_read_only_system_store, normalize_win_path, windows_dir_or_default};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -20,7 +20,6 @@ pub(crate) fn is_protected_location(target: &Path) -> bool {
             windows.join("System32"),
             windows.join("SysWOW64"),
             windows.join("WinSxS"),
-            windows.join("Installer"),
             windows.join("Servicing"),
             windows.join("INF"),
             windows.join("Fonts"),
@@ -72,12 +71,32 @@ pub(crate) fn is_protected_location(target: &Path) -> bool {
     (raw.len() == 2 && raw.ends_with(':'))
         || (path.has_root() && path.parent().is_none())
         || roots.contains(&path)
+        || in_read_only_system_store(&path)
         || trees.iter().any(|tree| path.starts_with(tree))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assembly_stores_are_protected_at_directory_and_file_boundaries() {
+        let windows = windows_dir_or_default();
+        for tail in [
+            "assembly",
+            r"ASSEMBLY\GAC_32\fake.dll",
+            r"Temp\..\assembly\NativeImages_v4.0.30319_64\fake.ni.dll",
+            r"assembly\temp",
+            r"assembly\tmp\sample.tmp",
+            r"Microsoft.NET\assembly\GAC_MSIL\fake.dll",
+        ] {
+            let path = windows.join(tail);
+            assert!(is_protected_location(&path));
+            assert!(is_protected_recycle_target(&path));
+        }
+        assert!(!is_protected_location(&windows.join("AssemblyOther")));
+        assert!(!is_protected_location(&windows.join(r"Temp\assembly")));
+    }
 
     #[test]
     fn installer_tree_is_protected_even_outside_cleanup_rules() {

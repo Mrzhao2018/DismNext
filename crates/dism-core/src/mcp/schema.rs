@@ -13,7 +13,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "dismnext_app_space",
-            "description": "Read-only NTFS space inventory for supported local apps. Reports exclusive and shared allocation, local paths, related cleanup rule IDs and partial coverage. Location rows count exclusive bytes. App totals may overlap, so use the deduplicated overall total. These sizes do not predict cleanup savings.",
+            "description": "Read-only NTFS space inventory for supported local apps. Reports exclusive and shared allocation, local paths, related cleanup rule IDs and partial coverage. Location rows plus cross_category_bytes make up exclusive_bytes. App totals may overlap, so use the deduplicated overall total. These sizes do not predict cleanup savings.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true }
         }),

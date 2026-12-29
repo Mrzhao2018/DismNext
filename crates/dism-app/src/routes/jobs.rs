@@ -26,7 +26,10 @@ use tiny_http::Method;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AppSpaceRequest {}
+struct AppSpaceRequest {
+    #[serde(default)]
+    package_hints: Vec<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -113,8 +116,8 @@ pub(super) fn handle(
             };
             let app = Arc::clone(state);
             let id = state.scan_jobs.start(lane, move |progress| match payload {
-                ScanRequest::AppSpace(_) => {
-                    let report = dism_core::app_space::scan_app_space(progress)?;
+                ScanRequest::AppSpace(req) => {
+                    let report = dism_core::app_space::scan_app_space_with_hints(progress, &req.package_hints)?;
                     Ok(serde_json::to_value(report)?)
                 }
                 ScanRequest::WindowsApps { package_hints } => {
@@ -310,9 +313,13 @@ mod tests {
             serde_json::from_value::<ScanRequest>(json!({"kind":"app_space"})),
             Ok(ScanRequest::AppSpace(_))
         ));
+        assert!(serde_json::from_value::<ScanRequest>(
+            json!({"kind":"app_space","package_hints":["OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0"]})
+        )
+        .is_ok());
         for payload in [
             json!({"kind":"app_space","path":r"C:\other"}),
-            json!({"kind":"app_space","package_hints":["other"]}),
+            json!({"kind":"app_space","package_hints":"bad"}),
             json!({"kind":"app_space","execute":true}),
         ] {
             assert!(serde_json::from_value::<ScanRequest>(payload).is_err());

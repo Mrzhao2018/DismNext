@@ -62,6 +62,13 @@ pub(super) fn write_report(mut out: impl Write, report: &AppSpaceReport) -> io::
                 "\n{}  (exclusive allocation by location)",
                 label(&app.name)
             )?;
+            if app.cross_category_bytes.is_some_and(|bytes| bytes > 0) {
+                writeln!(
+                    out,
+                    "  Across categories {} (included in exclusive)",
+                    size(app.cross_category_bytes)
+                )?;
+            }
             for location in &app.locations {
                 writeln!(
                     out,
@@ -98,6 +105,7 @@ mod tests {
                     name: name.to_owned(),
                     allocated_bytes: Some(85),
                     exclusive_bytes: Some(15),
+                    cross_category_bytes: Some(0),
                     shared_bytes: Some(70),
                     partial: true,
                     rule_ids: vec!["clean-001".into()],

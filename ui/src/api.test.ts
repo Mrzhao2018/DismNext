@@ -152,5 +152,7 @@ describe('desktop API session', () => {
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ kind: 'windows_apps' });
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ kind: 'windows_apps', package_hints: names });
     expect(fetch.mock.calls[2][1].cache).toBe('no-store');
+    await api.startScan({ kind: 'app_space', package_hints: names });
+    expect(JSON.parse(fetch.mock.calls[3][1].body)).toEqual({ kind: 'app_space', package_hints: names });
   });
 });

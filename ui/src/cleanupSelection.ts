@@ -18,6 +18,7 @@ export function toggleCleanupRule(ids: ReadonlySet<string>, id: string): Set<str
 // Catalog rows can arrive before scanning has populated the built-in procedure.
 export function isReadOnlyRule(rule: RuleIdentity): boolean {
   return rule.id === 'clean-016' || rule.id === 'clean-060'
+    || rule.id === 'clean-026' || rule.system_task_proc === 'BuiltinAssemblyInventory'
     || rule.system_task_proc === 'BuiltinInstallerCleanup' || rule.system_task_proc === 'BuiltinInstallerBaseline';
 }
 

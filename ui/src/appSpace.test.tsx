@@ -6,7 +6,7 @@ import { summarizeCleanupHistory } from './cleanupHistory';
 import { AppSpaceDetails } from './views/AppSpaceView';
 
 const codex: AppSpaceApp = {
-  id: 'codex', name: 'Codex', partial: false, allocated_bytes: 100, exclusive_bytes: 70, shared_bytes: 30,
+  id: 'codex', cross_category_bytes: 0, name: 'Codex', partial: false, allocated_bytes: 100, exclusive_bytes: 70, shared_bytes: 30,
   rule_ids: ['clean-088', 'clean-100', 'clean-092', 'clean-100', 'other'],
   locations: [
     { category: 'cache', allocated_bytes: 12, partial: false, path: 'C:\\mock\\cache' },
@@ -37,6 +37,10 @@ describe('app storage', () => {
     expect(spaceBreakdown(codex).map(({ kind, bytes }) => [kind, bytes]))
       .toEqual([['protected', 50], ['shared', 30], ['cache', 20]]);
     expect(categoryBytes(codex, 'update')).toBe(0);
+    const mixed = { ...codex, cross_category_bytes: 5, exclusive_bytes: 75, allocated_bytes: 105 };
+    expect(spaceBreakdown(mixed).reduce((sum, row) => sum + (row.bytes ?? 0), 0)).toBe(105);
+    expect(categoryBytes(mixed, 'cache')).toBe(20);
+    expect(categoryBytes(mixed, 'cross')).toBe(5);
   });
 
   it('keeps unknowns behind measured zero and preserves the input order', () => {

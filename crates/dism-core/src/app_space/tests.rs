@@ -100,15 +100,17 @@ fn crossing_root_app_and_category_boundaries_never_double_counts() {
             panic!("missing app")
         };
         assert_eq!(alpha.id, "alpha");
-        assert_eq!(alpha.exclusive_bytes, Some(private + local));
-        assert_eq!(alpha.shared_bytes, Some(cross_app + same_app));
+        assert_eq!(alpha.exclusive_bytes, Some(private + local + same_app));
+        assert_eq!(alpha.cross_category_bytes, Some(same_app));
+        assert_eq!(alpha.shared_bytes, Some(cross_app));
         assert_eq!(
             alpha.allocated_bytes,
             Some(private + local + cross_app + same_app)
         );
         assert_eq!(beta.shared_bytes, Some(cross_app + external));
         assert_eq!(beta.exclusive_bytes, Some(other));
-        assert_eq!(report.shared_bytes, Some(same_app + cross_app + external));
+        assert_eq!(beta.cross_category_bytes, Some(0));
+        assert_eq!(report.shared_bytes, Some(cross_app + external));
         assert_eq!(
             report.allocated_bytes,
             Some(private + local + same_app + cross_app + external + other)
@@ -119,11 +121,86 @@ fn crossing_root_app_and_category_boundaries_never_double_counts() {
                 app.locations
                     .iter()
                     .map(|l| l.allocated_bytes.unwrap())
-                    .sum::<u64>(),
+                    .sum::<u64>()
+                    + app.cross_category_bytes.unwrap(),
                 app.exclusive_bytes.unwrap()
             );
         }
     }
+}
+
+#[test]
+fn cross_category_exclusivity_requires_all_links_to_belong_to_one_app() {
+    let f = Fixture::new();
+    let bytes = f.file(".codex/cache/item.bin", 130_000);
+    f.link(".codex/cache/item.bin", ".codex/sessions/other.bin");
+    let other = f.file("other/local.bin", 6_000);
+    let codex = || f.profile("codex", &[(".codex", Protected)]);
+    let report = scan(vec![f.profile("other", &[("other", Data)]), codex()]);
+    let app = &report.apps[0];
+    assert_eq!(app.id, "codex");
+    assert_eq!(app.exclusive_bytes, Some(bytes));
+    assert_eq!(app.cross_category_bytes, Some(bytes));
+    assert!(app
+        .locations
+        .iter()
+        .all(|row| row.allocated_bytes == Some(0)));
+    assert_eq!(report.shared_bytes, Some(0));
+    assert_eq!(report.allocated_bytes, Some(bytes + other));
+
+    f.link(".codex/cache/item.bin", "outside/third.bin");
+    for include_outside in [false, true] {
+        let mut profiles = vec![codex()];
+        if include_outside {
+            profiles.push(f.profile("outside", &[("outside", Data)]));
+        }
+        let report = scan(profiles);
+        assert_eq!(report.allocated_bytes, Some(bytes));
+        assert_eq!(report.shared_bytes, Some(bytes));
+        assert_eq!(report.file_count, 1);
+        assert_eq!(
+            report.hard_link_aliases,
+            if include_outside { 2 } else { 1 }
+        );
+        for app in report.apps {
+            assert_eq!(app.allocated_bytes, Some(bytes));
+            assert_eq!(app.shared_bytes, Some(bytes));
+            assert_eq!(app.exclusive_bytes, Some(0));
+            assert_eq!(app.cross_category_bytes, Some(0));
+        }
+    }
+}
+
+#[test]
+fn changed_link_metadata_cannot_establish_cross_category_ownership() {
+    let f = Fixture::new();
+    f.file("app/file", 13_000);
+    let key = FileIdentity::read(&fs::File::open(f.0.join("app/file")).unwrap()).unwrap();
+    let mut inventory = Inventory {
+        app_totals: vec![AppTotals::default()],
+        ..Inventory::default()
+    };
+    for (category, bytes) in [(Cache, 16_384), (Data, 20_480)] {
+        let location = inventory.location(0, category, &f.0.join("app"));
+        inventory.record(
+            &[location],
+            Some(FileAllocation {
+                bytes,
+                link_count: 2,
+                linked: Some(key),
+            }),
+        );
+    }
+    let report = inventory
+        .finish(
+            vec![f.profile("app", &[("app", Data)])],
+            &ScanProgress::default(),
+        )
+        .unwrap();
+    assert!(report.partial && report.apps[0].partial);
+    assert_eq!(report.shared_bytes, Some(16_384));
+    assert_eq!(report.apps[0].cross_category_bytes, Some(0));
+    assert_eq!(report.apps[0].exclusive_bytes, Some(0));
 }
 
 #[test]
@@ -251,6 +328,7 @@ fn distinguishes_empty_missing_and_unreadable_locations() {
     let missing = scan(vec![f.profile("locked", &[("locked", Data)])]);
     assert!(missing.partial);
     assert_eq!(missing.allocated_bytes, None);
+    assert_eq!(missing.apps[0].cross_category_bytes, None);
     let mixed = scan(vec![
         f.profile("mixed", &[("locked", Data), ("visible", Install)])
     ]);
@@ -307,6 +385,9 @@ fn cancellation_prevents_returning_an_incomplete_ranking() {
     let progress = ScanProgress::default();
     progress.cancel();
     assert!(scan_app_space(&progress).unwrap_err().is::<ScanCancelled>());
+    assert!(scan_app_space_with_hints(&progress, &["example".into()])
+        .unwrap_err()
+        .is::<ScanCancelled>());
     assert!(scan_profiles(Vec::new(), &progress)
         .unwrap_err()
         .is::<ScanCancelled>());

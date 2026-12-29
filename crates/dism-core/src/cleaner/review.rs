@@ -329,10 +329,10 @@ impl ReviewedCleanup {
 fn ensure_allowed_path(path: &Path, rule_id: &str) -> io::Result<()> {
     // Resolve aliases (including DOS short names) before granting any action.
     let key = TargetKey::file(&path.canonicalize()?);
-    if key.in_installer_cache() {
+    if key.in_read_only_store() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "Windows Installer cache is read-only",
+            "Windows Installer and .NET assembly stores are read-only",
         ));
     }
     if !super::session_data::allows(&key, rule_id == crate::catalog::ARCHIVE_RULE_ID) {

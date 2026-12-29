@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Badge, Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens,
 } from '@fluentui/react-components';
@@ -13,7 +13,7 @@ import {
 import { ScanStatusBar } from '../ScanStatusBar';
 import { useScanJob } from '../useScanJob';
 import { managementTarget, matchesGroup, protectionReason, rankGroups, type WindowsAppsFilter } from '../windowsApps';
-import { readPackageHints } from '../windowsAppsCsv';
+import { usePackageImport } from '../usePackageImport';
 import { InventoryHeader, InventorySearch, useInventoryStyles } from './AppInventory';
 import { VirtualList } from './VirtualList';
 
@@ -250,40 +250,22 @@ export function WindowsAppsPanel({ stale, searchRequest, ...actions }: Actions &
   const zh = lang === 'zh';
   const common = useInventoryStyles();
   const scan = useScanJob();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const reader = useRef<AbortController | null>(null);
-  const [reading, setReading] = useState(false);
+  const csv = usePackageImport(lang);
+  const { reading, fileInput } = csv;
   const [hints, setHints] = useState(0);
   const [report, setReport] = useState<WindowsAppsReport>();
   const [error, setError] = useState<string>();
   const busy = reading || !!scan.active;
-  useEffect(() => () => reader.current?.abort(), []);
-
   async function run(file?: File) {
-    if (busy || blocked || reader.current) return;
+    if (busy || blocked) return;
     setError(undefined);
     let names: string[] | undefined;
-    if (file) {
-      const controller = new AbortController();
-      reader.current = controller;
-      setReading(true);
-      try {
-        names = await readPackageHints(file, controller.signal);
-        if (controller.signal.aborted) return;
-        if (!names.length) {
-          setError(zh ? 'CSV 中没有可匹配的 WindowsApps 包名。' : 'No WindowsApps package names found in the CSV.');
-          return;
-        }
-      } catch (e) {
-        if (!controller.signal.aborted && !(e instanceof Error && e.name === 'AbortError')) {
-          setError(zh ? '请检查文件是否可读取，并使用 WinDirStat 导出的 UTF-8 CSV。'
-            : 'Check that the file is readable and use a UTF-8 CSV exported by WinDirStat.');
-        }
-        return;
-      } finally {
-        reader.current = null;
-        setReading(false);
-      }
+    try {
+      names = file ? await csv.read(file) : undefined;
+      if (file && !names) return;
+    } catch (e) {
+      setError(String(e));
+      return;
     }
     setReport(undefined);
     setHints(names?.length ?? 0);
@@ -310,7 +292,7 @@ export function WindowsAppsPanel({ stale, searchRequest, ...actions }: Actions &
           </Text>}
           {reading ? <div className={common.line}>
             <Spinner size="tiny" /><Text role="status">{zh ? '正在读取 CSV 包名…' : 'Reading CSV hints…'}</Text>
-            <Button size="small" onClick={() => reader.current?.abort()}>{zh ? '取消读取' : 'Cancel import'}</Button>
+            <Button size="small" onClick={csv.abort}>{zh ? '取消读取' : 'Cancel import'}</Button>
           </div> : (scan.active || scan.cancelled) &&
             <ScanStatusBar store={scan.statusStore} cancel={scan.cancel} cancelled={scan.cancelled} lang={lang} />}
           {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}

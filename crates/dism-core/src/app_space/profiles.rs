@@ -3,10 +3,11 @@
 use super::{safe_root, skip_attrs, Category, Profile, Root};
 use crate::scan_progress::ScanProgress;
 use crate::win_util::normalize_win_path;
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use std::collections::{HashMap, HashSet};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 use Category::{Cache, Data, Install, Protected, Runtime, Update};
 
 #[derive(Clone, Copy)]
@@ -31,15 +32,26 @@ fn valid_base(path: &Path) -> bool {
     }
 }
 
-pub(super) fn discover(progress: &ScanProgress) -> Result<Vec<Profile>> {
-    discover_with(progress, |name| std::env::var_os(name).map(PathBuf::from))
+pub(super) fn discover(progress: &ScanProgress, package_hints: &[String]) -> Result<Vec<Profile>> {
+    discover_with(progress, package_hints, registered_names, |name| {
+        std::env::var_os(name).map(PathBuf::from)
+    })
 }
 
 fn discover_with(
     progress: &ScanProgress,
+    package_hints: &[String],
+    registered: impl FnOnce(&ScanProgress) -> Result<Vec<String>>,
     env: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<Vec<Profile>> {
     progress.check()?;
+    ensure!(
+        package_hints.len() <= 4096
+            && package_hints
+                .iter()
+                .all(|name| crate::windows_apps::package_folder_name(name).is_some()),
+        "Expected at most 4096 valid WindowsApps package names"
+    );
     let native = env("ProgramW6432").or_else(|| env("ProgramFiles"));
     let programs = [native.clone(), env("ProgramFiles(x86)")];
     let home = [env("USERPROFILE")];
@@ -116,7 +128,15 @@ fn discover_with(
         ],
     );
     if let Some(base) = native.filter(|p| valid_base(p)) {
-        add_packages(&base.join("WindowsApps"), &mut codex, &mut nvidia, progress)?;
+        add_packages(
+            &base.join("WindowsApps"),
+            &mut codex,
+            &mut nvidia,
+            progress,
+            package_hints,
+            registered,
+            Path::read_dir,
+        )?;
     } else {
         codex.partial = true;
         nvidia.partial = true;
@@ -234,13 +254,33 @@ fn package(name: &str) -> Option<(&'static str, Category)> {
     }
 }
 
-// Inspect only immediate package identities. No permissions are changed and
-// neither arbitrary installations nor unrelated app data are traversed.
+// Only key names are hints. Never inspect, resolve or follow paths supplied in
+// registry values, and never use these records to infer package ownership.
+fn registered_names(progress: &ScanProgress) -> Result<Vec<String>> {
+    let mut names = vec![];
+    if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(crate::appx::PACKAGES_SUBKEY) {
+        for name in key.enum_keys().take(8192) {
+            progress.check()?;
+            if let Ok(name) = name {
+                if package(&name).is_some() {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
+// A standard user may have traversal rights to known packages without being
+// allowed to list WindowsApps itself. Lock the parent for attributes only.
 fn add_packages(
     path: &Path,
     codex: &mut Profile,
     nvidia: &mut Profile,
     progress: &ScanProgress,
+    package_hints: &[String],
+    registered: impl FnOnce(&ScanProgress) -> Result<Vec<String>>,
+    list: impl FnOnce(&Path) -> std::io::Result<std::fs::ReadDir>,
 ) -> Result<()> {
     let unavailable = |c: &mut Profile, n: &mut Profile| {
         c.partial = true;
@@ -250,46 +290,76 @@ fn add_packages(
         unavailable(codex, nvidia);
         return Ok(());
     }
-    let _guard = match super::directory(path) {
-        Ok((handle, _)) => handle,
+    let _guard = match super::open_for_verification(
+        path,
+        true,
+        0,
+        super::FILE_SHARE_READ | super::FILE_SHARE_WRITE,
+    ) {
+        Ok(handle)
+            if handle
+                .metadata()
+                .is_ok_and(|m| m.is_dir() && !skip_attrs(m.file_attributes())) =>
+        {
+            handle
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         _ => {
             unavailable(codex, nvidia);
             return Ok(());
         }
     };
-    let Ok(entries) = path.read_dir() else {
-        unavailable(codex, nvidia);
-        return Ok(());
-    };
-    for (index, entry) in entries.enumerate() {
-        progress.check()?;
-        if index >= 8192 {
-            unavailable(codex, nvidia);
-            break;
+    let mut names = Vec::new();
+    let mut complete = true;
+    if let Ok(entries) = list(path) {
+        for (index, entry) in entries.enumerate() {
+            progress.check()?;
+            if index >= 8192 {
+                complete = false;
+                break;
+            }
+            match entry {
+                Ok(entry) => {
+                    if let Ok(name) = entry.file_name().into_string() {
+                        names.push(name);
+                    }
+                }
+                Err(_) => complete = false,
+            }
         }
-        let Ok(entry) = entry else {
-            unavailable(codex, nvidia);
+    } else {
+        complete = false;
+    }
+    if !complete {
+        // Neither source proves all old/staged packages have been found.
+        unavailable(codex, nvidia);
+        names.extend_from_slice(package_hints);
+        names.extend(registered(progress)?);
+    }
+    let mut seen = HashSet::new();
+    for name in names {
+        progress.check()?;
+        let Some((app, category)) = package(&name) else {
             continue;
         };
-        let Some((app, category)) = entry.file_name().to_str().and_then(package) else {
+        if !seen.insert(name.to_ascii_lowercase()) {
             continue;
-        };
+        }
         let profile = if app == "codex" {
             &mut *codex
         } else {
             &mut *nvidia
         };
-        if entry
-            .metadata()
-            .is_ok_and(|m| m.is_dir() && !skip_attrs(m.file_attributes()))
-        {
-            profile.roots.push(Root {
-                path: entry.path(),
-                category,
-            });
-        } else {
-            profile.partial = true;
+        let child = path.join(name);
+        match child.symlink_metadata() {
+            Ok(m) if m.is_dir() && !skip_attrs(m.file_attributes()) => {
+                profile.roots.push(Root {
+                    path: child,
+                    category,
+                });
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            _ => profile.partial = true,
         }
     }
     Ok(())
@@ -502,12 +572,105 @@ pub(super) fn classify(app_id: &str, root: &Root, relative: &Path) -> Option<(Ca
 mod tests {
     use super::*;
 
+    fn no_registry(_: &ScanProgress) -> Result<Vec<String>> {
+        panic!("Unexpected registry fallback");
+    }
+
+    const CODEX: &str = "OpenAI.Codex_26.1.2.3_x64__2p2nqsd0c76g0";
+    const NVIDIA: &str = "NVIDIACorp.NVIDIAControlPanel_8.1.0.0_x64__56jybvy8sckqj";
+
+    #[test]
+    fn rejects_bad_hints_before_accessing_any_directories() {
+        for hints in [
+            vec![CODEX.to_owned(); 4097],
+            vec!["x".repeat(129)],
+            vec![format!(r"..\{CODEX}")],
+            vec![format!(r"C:\WindowsApps\{CODEX}")],
+            vec![format!(r"{CODEX}\child")],
+            vec![format!("{CODEX}:stream")],
+            vec![CODEX.replace("26.1", "65536.1")],
+        ] {
+            assert!(
+                discover_with(&ScanProgress::default(), &hints, no_registry, |_| {
+                    panic!("Unexpected filesystem access")
+                })
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn listing_denied_rechecks_only_known_package_leaves_and_stays_partial() -> Result<()> {
+        let base = std::env::temp_dir().join(format!(
+            "dn-space-packages-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        std::fs::create_dir(&base)?;
+        let fake = CODEX.replace("2p2nqsd0c76g0", "123456789abcd");
+        let absent = CODEX.replace("26.1", "25.1");
+        let file = CODEX.replace("26.1", "27.1");
+        for name in [CODEX, NVIDIA, &fake] {
+            std::fs::create_dir(base.join(name))?;
+        }
+        std::fs::write(base.join(&file), b"file")?;
+        let empty = |id| Profile {
+            id,
+            name: id,
+            rule_ids: vec![],
+            roots: vec![],
+            partial: false,
+        };
+        let (mut codex, mut nvidia) = (empty("codex"), empty("nvidia"));
+        let progress = ScanProgress::default();
+        add_packages(
+            &base,
+            &mut codex,
+            &mut nvidia,
+            &progress,
+            &[
+                CODEX.into(),
+                CODEX.to_ascii_lowercase(),
+                fake.clone(),
+                absent,
+                file.clone(),
+            ],
+            |_| Ok(vec![CODEX.into(), NVIDIA.into(), format!(r"..\{CODEX}")]),
+            |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+        )?;
+        assert!(codex.partial && nvidia.partial);
+        assert_eq!(codex.roots.len(), 1);
+        assert_eq!(codex.roots[0].path, base.join(CODEX));
+        assert_eq!(nvidia.roots.len(), 1);
+        assert_eq!(nvidia.roots[0].path, base.join(NVIDIA));
+
+        std::fs::remove_file(base.join(file))?;
+        let (mut codex, mut nvidia) = (empty("codex"), empty("nvidia"));
+        add_packages(
+            &base,
+            &mut codex,
+            &mut nvidia,
+            &progress,
+            &[CODEX.into()],
+            no_registry,
+            Path::read_dir,
+        )?;
+        assert!(!codex.partial && !nvidia.partial);
+        assert_eq!(codex.roots.len(), 1);
+        assert_eq!(nvidia.roots.len(), 1);
+        for name in [CODEX, NVIDIA, &fake] {
+            std::fs::remove_dir(base.join(name))?;
+        }
+        std::fs::remove_dir(base)?;
+        Ok(())
+    }
+
     #[test]
     fn mappings_use_only_known_rules_and_specific_roots() -> Result<()> {
         // A missing synthetic profile is enough to check the list without
         // reading the host's actual application directories.
         let base = std::env::temp_dir().join(format!("dn-profile-test-{}", std::process::id()));
-        let profiles = discover_with(&ScanProgress::default(), |env| {
+        let profiles = discover_with(&ScanProgress::default(), &[], no_registry, |env| {
             let key = match env {
                 "ProgramW6432" => "ProgramFiles",
                 other => other,
@@ -546,10 +709,10 @@ mod tests {
     #[test]
     fn missing_environment_roots_are_not_measured_as_zero() -> Result<()> {
         let progress = ScanProgress::default();
-        let profiles = discover_with(&progress, |_| None)?;
+        let profiles = discover_with(&progress, &[], no_registry, |_| None)?;
         assert!(profiles.iter().all(|p| p.partial && p.roots.is_empty()));
         let base = std::env::temp_dir().join("dn-missing-environment-test");
-        let profiles = discover_with(&progress, |key| {
+        let profiles = discover_with(&progress, &[], no_registry, |key| {
             (!key.starts_with("Program")).then(|| base.join(key))
         })?;
         assert!(profiles.iter().all(|p| p.partial && !p.roots.is_empty()));
@@ -570,10 +733,12 @@ mod tests {
             assert!(!valid_base(Path::new(path)), "{path}");
         }
         let progress = ScanProgress::default();
-        let profiles = discover_with(&progress, |_| Some(PathBuf::from(r"C:\Users\*")))?;
+        let profiles = discover_with(&progress, &[], no_registry, |_| {
+            Some(PathBuf::from(r"C:\Users\*"))
+        })?;
         assert!(profiles.iter().all(|p| p.partial && p.roots.is_empty()));
         progress.cancel();
-        assert!(discover_with(&progress, |_| panic!("cancelled")).is_err());
+        assert!(discover_with(&progress, &[], no_registry, |_| panic!("cancelled")).is_err());
         Ok(())
     }
 

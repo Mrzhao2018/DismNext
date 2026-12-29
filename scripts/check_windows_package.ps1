@@ -151,7 +151,7 @@ try {
             throw 'The packaged CLI failed the MCP initialize or tools/list check.'
         }
         $mcpCleanupMessages = @(
-            '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dismnext_review_cleanup","arguments":{"rule_ids":["clean-016","clean-060"]}}}',
+            '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dismnext_review_cleanup","arguments":{"rule_ids":["clean-016","clean-026","clean-060"]}}}',
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"dismnext_review_cleanup","arguments":{"rule_ids":["custom-release-smoke"]}}}',
             '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"dismnext_execute_cleanup","arguments":{"rule_ids":["custom-release-smoke"],"dry_run":false}}}',
             '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"dismnext_confirm_cleanup","arguments":{"plan_id":"an-unreviewed-id"}}}'
@@ -161,7 +161,7 @@ try {
         $review = ($cleanupReplies | Where-Object id -eq 3).result.content[0].text | ConvertFrom-Json
         $readOnly = ($cleanupReplies | Where-Object id -eq 6).result.content[0].text | ConvertFrom-Json
         if (!$readOnly.report -or $readOnly.plan_id -or $readOnly.report.outcomes.Count -ne 0) {
-            throw 'Installer inventory rules must not produce a cleanup plan.'
+            throw 'Installer and assembly inventory rules must not produce a cleanup plan.'
         }
         if (!$review.plan_id -or $review.report.total_deleted_files -ne 1 -or
             !($cleanupReplies | Where-Object id -eq 4).result.isError -or

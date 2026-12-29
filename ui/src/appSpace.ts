@@ -20,6 +20,7 @@ export const categoryNames = {
   cache: { zh: '缓存', en: 'Cache', color: '#da8d29' },
   update: { zh: '更新包', en: 'Updates', color: '#be628e' },
   runtime: { zh: '运行时', en: 'Runtimes', color: '#8e60cb' },
+  cross: { zh: '应用内跨分类', en: 'Across categories', color: '#2a99ad' },
   shared: { zh: '共享或归属未定', en: 'Shared or uncertain', color: '#8993a7' },
 };
 
@@ -50,7 +51,8 @@ export function rankApps(apps: AppSpaceApp[], query: string, sort: 'exclusive' |
 }
 
 // Locations carry exclusive portions only. Shared bytes appear once per app.
-export function categoryBytes(app: AppSpaceApp, kind: SpaceCategory | 'shared') {
+export function categoryBytes(app: AppSpaceApp, kind: SpaceCategory | 'shared' | 'cross') {
+  if (kind === 'cross') return app.cross_category_bytes;
   if (kind === 'shared') return app.shared_bytes;
   const rows = app.locations.filter((row) => row.category === kind);
   if (!rows.length) return app.partial ? null : 0;
@@ -61,7 +63,7 @@ export function categoryBytes(app: AppSpaceApp, kind: SpaceCategory | 'shared') 
 export function spaceBreakdown(app: AppSpaceApp) {
   const kinds = Object.keys(categoryNames) as (keyof typeof categoryNames)[];
   return kinds.map((kind) => ({ kind, bytes: categoryBytes(app, kind), ...categoryNames[kind] }))
-    .filter(({ kind, bytes }) => kind === 'shared' ? bytes !== 0 : app.locations.some((row) => row.category === kind))
+    .filter(({ kind, bytes }) => kind === 'cross' ? !!bytes : kind === 'shared' ? bytes !== 0 : app.locations.some((row) => row.category === kind))
     .sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1));
 }
 

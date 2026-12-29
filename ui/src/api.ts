@@ -856,6 +856,7 @@ export interface AppSpaceLocation {
 }
 
 export interface AppSpaceApp {
+  cross_category_bytes: number | null;
   id: string;
   name: string;
   allocated_bytes: number | null;
@@ -876,7 +877,7 @@ export interface AppSpaceReport {
 }
 
 export type ScanRequest =
-  | { kind: 'app_space' }
+  | { kind: 'app_space'; package_hints?: string[] }
   | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
   | { kind: 'cleanup_rules'; scope?: CleanupScope }

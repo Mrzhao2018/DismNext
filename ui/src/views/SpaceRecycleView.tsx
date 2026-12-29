@@ -773,7 +773,7 @@ const CleanupWorkspace: React.FC<Props & {
                           {zh ? '自定义' : 'Custom'}
                         </Badge>}
                         <Text size={200} truncate wrap={false}>
-                          {inventoryOnly ? (zh ? '保留安装缓存' : 'Installer cache kept')
+                          {inventoryOnly ? (zh ? '仅供查看，文件保留' : 'Read only, files kept')
                             : r.is_system_task ? (zh ? '系统任务' : 'System task')
                             : measured ? (zh ? r.cleanable_count.toLocaleString() + ' 个文件'
                               : r.cleanable_count.toLocaleString() + (r.cleanable_count === 1 ? ' file' : ' files'))
@@ -927,7 +927,7 @@ const CleanupWorkspace: React.FC<Props & {
               )}
 
               {readOnly ? (
-                previewLoading && <Spinner label={zh ? '正在读取安装缓存…' : 'Reading installer cache…'} />
+                previewLoading && <Spinner label={zh ? '正在读取清单…' : 'Reading inventory…'} />
               ) : pending && !previewItem && !previewLoading ? (
                 <Text size={200} className={styles.faint}>
                   {zh ? '点击规则可单独预览。扫描当前范围后可手动勾选。' : 'Open a rule to preview it. Scan this tab to enable selection.'}

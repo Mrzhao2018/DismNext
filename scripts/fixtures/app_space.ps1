@@ -33,7 +33,9 @@ function New-AppSpaceFixture([Diagnostics.ProcessStartInfo] $Start, [string] $Pr
     }
     $alias = Join-Path $ProfileRoot 'roaming\Code\User\chrome-alias'
     New-Item -ItemType HardLink -Path $alias -Target (Join-Path $ProfileRoot $paths[0]) | Out-Null
-    return @{ root = $ProfileRoot; hashes = $hashes; alias = $alias }
+    $cross = Join-Path $ProfileRoot 'local\Google\Chrome\User Data\Default\Cache\same-app-link'
+    New-Item -ItemType HardLink -Path $cross -Target (Join-Path $ProfileRoot $paths[1]) | Out-Null
+    return @{ root = $ProfileRoot; hashes = $hashes; alias = $alias; cross = $cross }
 }
 
 function Assert-AppSpaceInventory($Report, [hashtable] $Fixture) {
@@ -52,11 +54,18 @@ function Assert-AppSpaceInventory($Report, [hashtable] $Fixture) {
                 throw 'Unexpected folder outside the isolated profile.'
             }
         }
+        $locations = [long]($app.locations | Measure-Object -Property allocated_bytes -Sum).Sum
+        if (($locations + $app.cross_category_bytes) -ne $app.exclusive_bytes) {
+            throw 'App exclusive size must include each cross-category file once.'
+        }
         $sum += $app.exclusive_bytes
         $previous = $app.exclusive_bytes
     }
     if ($sum -ne $Report.allocated_bytes) { throw 'App totals counted shared bytes more than once.' }
     $chrome = $Report.apps | Where-Object id -EQ 'chrome'
+    if ($chrome.cross_category_bytes -lt 65536 -or !(Test-Path -LiteralPath $Fixture.cross)) {
+        throw 'Cross-category hard links in one app must stay exclusive to that app.'
+    }
     if ('protected' -notin $chrome.locations.category -or 'cache' -notin $chrome.locations.category) {
         throw 'Browser credentials must be reported separately from cache.'
     }

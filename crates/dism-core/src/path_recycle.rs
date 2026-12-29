@@ -445,6 +445,23 @@ mod tests {
     use super::*;
     use crate::recycle_bin::test_move_batch;
 
+    #[test]
+    fn assembly_directories_and_files_are_blocked_before_recycle_review() {
+        let windows = crate::win_util::windows_dir_or_default();
+        for (tail, directory) in [
+            (r"assembly\GAC_MSIL\DismNextFixture", true),
+            (r"assembly\tmp\DismNextFixture.tmp", false),
+            (r"Microsoft.NET\assembly\GAC_32\DismNextFixture.dll", false),
+        ] {
+            assert!(matches!(
+                review_recycle_path(&windows.join(tail), directory, i64::MAX),
+                RecyclePreview::Blocked {
+                    reason: RecycleSkipReason::Protected
+                }
+            ));
+        }
+    }
+
     fn recycle_test(
         targets: &[RecycleTarget],
         expected_dir: Option<bool>,

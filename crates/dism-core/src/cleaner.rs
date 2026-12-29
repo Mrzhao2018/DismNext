@@ -168,12 +168,8 @@ impl TargetKey {
         Self::File(normalize_win_path(path).to_string_lossy().into_owned())
     }
 
-    fn in_installer_cache(&self) -> bool {
-        static CACHE: OnceLock<PathBuf> = OnceLock::new();
-        let cache = CACHE.get_or_init(|| {
-            normalize_win_path(&crate::win_util::windows_dir_or_default().join("Installer"))
-        });
-        matches!(self, Self::File(path) if Path::new(path).starts_with(cache))
+    fn in_read_only_store(&self) -> bool {
+        matches!(self, Self::File(path) if crate::win_util::in_read_only_system_store(Path::new(path)))
     }
 }
 
@@ -742,7 +738,7 @@ fn plan_cleanup(
 
     for rule in rules
         .iter()
-        .filter(|rule| wanted.contains(rule.id.as_str()) && !is_installer_inventory(rule))
+        .filter(|rule| wanted.contains(rule.id.as_str()) && !is_read_only_inventory(rule))
     {
         let owner = outcomes.len();
         let active_scan = select_active_scan(rule, sys);
@@ -799,7 +795,7 @@ fn plan_cleanup(
         if include_dirs {
             for dir in collected.removable_dirs {
                 let key = TargetKey::file(&dir.path);
-                if key.in_installer_cache() || !session_data::allows(&key, false) {
+                if key.in_read_only_store() || !session_data::allows(&key, false) {
                     continue;
                 }
                 match by_dir.entry(key) {
@@ -846,28 +842,28 @@ fn empty_result(rule: &CleanupRule, applicable: bool) -> CleanupScanResult {
 
 const SQUIRREL_LOG_RULE: &str = "clean-080";
 
-fn installer_action(action: &Action) -> bool {
+fn inventory_action(action: &Action) -> bool {
     matches!(action, Action::Custom { proc_name, .. }
-        if matches!(proc_name.as_str(), "BuiltinInstallerCleanup" | "BuiltinInstallerBaseline"))
+        if matches!(proc_name.as_str(), "BuiltinInstallerCleanup" | "BuiltinInstallerBaseline" | "BuiltinAssemblyInventory"))
 }
 
-fn is_installer_inventory(rule: &CleanupRule) -> bool {
-    matches!(rule.id.as_str(), "clean-016" | "clean-060")
+fn is_read_only_inventory(rule: &CleanupRule) -> bool {
+    matches!(rule.id.as_str(), "clean-016" | "clean-026" | "clean-060")
         || rule
             .scans
             .iter()
-            .any(|scan| scan.actions.iter().any(installer_action))
+            .any(|scan| scan.actions.iter().any(inventory_action))
 }
 
 fn select_active_scan<'a>(rule: &'a CleanupRule, sys: &SystemInfo) -> Option<&'a CleanupScan> {
     if !session_data::valid_rule(rule) {
         return None;
     }
-    // A legacy catalog can contain direct deletion actions for $PatchCache$.
+    // Legacy catalogs can contain direct deletion actions for $PatchCache$ or .NET.
     // Never execute alternate or mixed file actions as an inventory rule.
-    if is_installer_inventory(rule)
+    if is_read_only_inventory(rule)
         && (rule.scans.len() != 1
-            || !matches!(rule.scans[0].actions.as_slice(), [action] if installer_action(action)))
+            || !matches!(rule.scans[0].actions.as_slice(), [action] if inventory_action(action)))
     {
         return None;
     }
@@ -1106,7 +1102,7 @@ fn collect_general_action(
         files.incomplete |= resolved.is_err();
         if resolved
             .as_ref()
-            .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
+            .is_ok_and(|path| TargetKey::file(path).in_read_only_store())
         {
             continue;
         }
@@ -1183,7 +1179,7 @@ fn collect_general_action(
                     files.incomplete |= resolved.is_err();
                     if resolved
                         .as_ref()
-                        .is_ok_and(|path| TargetKey::file(path).in_installer_cache())
+                        .is_ok_and(|path| TargetKey::file(path).in_read_only_store())
                         || canonical_root.as_ref().is_some_and(|root| {
                             !resolved.is_ok_and(|path| {
                                 path.starts_with(root)
@@ -1308,6 +1304,12 @@ fn walk_dir_filtered(
         };
         let path = entry.path();
         let is_dir = entry.file_type().is_dir();
+        // A broad scan can start above a protected subtree. Do not enumerate
+        // its contents or queue even empty component directories for removal.
+        if is_dir && TargetKey::file(path).in_read_only_store() {
+            walker.skip_current_dir();
+            continue;
+        }
         let unsafe_link = entry.path_is_symlink()
             || (is_dir
                 && !entry
@@ -1407,7 +1409,7 @@ fn record_file_with_meta(
                 files.incomplete = true;
             } else {
                 let key = TargetKey::file(path);
-                if !key.in_installer_cache() && session_data::allows(&key, files.archive_rule) {
+                if !key.in_read_only_store() && session_data::allows(&key, files.archive_rule) {
                     files.deferred.insert(key, meta.len());
                 }
             }
@@ -1441,7 +1443,7 @@ fn record_file_with_size(
 ) {
     let path_str = path.to_string_lossy().into_owned();
     let key = TargetKey::file(path);
-    if key.in_installer_cache() || !session_data::allows(&key, files.archive_rule) {
+    if key.in_read_only_store() || !session_data::allows(&key, files.archive_rule) {
         return;
     }
     let io_probe = !reparse && (*probe_budget > 0 || size_bytes >= 4 * 1024 * 1024);
@@ -1627,13 +1629,26 @@ mod tests {
 
     #[test]
     fn installer_inventory_is_read_only_even_for_explicit_ids_and_legacy_catalogs() {
-        let catalog = crate::Catalog::load(None).unwrap();
+        assert_read_only_inventories(&["clean-016", "clean-060"]);
+    }
+
+    #[test]
+    fn assembly_inventory_is_read_only_even_for_explicit_ids_and_legacy_catalogs() {
+        assert_read_only_inventories(&["clean-026"]);
+    }
+
+    fn assert_read_only_inventories(ids: &[&str]) {
+        let catalog = crate::catalog::parse_embedded_catalog().unwrap();
         let mut sys = SystemInfo::collect();
         sys.is_admin = true;
-        let root = std::env::temp_dir().join(format!("dismnext-inventory-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "dismnext-inventory-{}-{}",
+            ids[0],
+            std::process::id()
+        ));
         fs::create_dir(&root).unwrap();
         fs::write(root.join("keep.msi"), b"keep").unwrap();
-        for id in ["clean-016", "clean-060"] {
+        for &id in ids {
             let old = test_rule(id, &root, &[]);
             let mut current = catalog
                 .cleanup_rules
@@ -1652,6 +1667,13 @@ mod tests {
                 .as_deref()
                 .is_some_and(is_deferred_system_task_proc));
             assert!(scan.system_task_hint.is_some() && scan.preview_files.is_empty());
+            if id == "clean-026" {
+                assert_eq!(
+                    scan.system_task_proc.as_deref(),
+                    Some("BuiltinAssemblyInventory")
+                );
+                assert!(scan.system_task_hint.as_ref().unwrap().zh.contains("只读"));
+            }
             assert_eq!((scan.cleanable_count, scan.cleanable_bytes), (0, 0));
             assert!(!scan_rule(&old, &sys).applicable);
             assert!(!scan_rule(&mixed, &sys).applicable);
@@ -1671,7 +1693,7 @@ mod tests {
     }
 
     #[test]
-    fn installer_cache_targets_are_excluded_before_diagnosis_under_any_rule() {
+    fn installer_and_assembly_targets_are_excluded_before_diagnosis_under_any_rule() {
         let windows = crate::win_util::windows_dir_or_default();
         let mut files = CollectedFiles::default();
         let mut seen = HashSet::new();
@@ -1680,6 +1702,10 @@ mod tests {
             r"INSTALLER\fake.msi",
             r"Temp\..\Installer\fake.msp",
             r"Installer\$PatchCache$\fake.dll",
+            r"ASSEMBLY\GAC_MSIL\sample\fake.dll",
+            r"assembly\NativeImages_v4.0.30319_64\sample.ni.dll",
+            r"temp\..\Assembly\tmp\fake.tmp",
+            r"Microsoft.NET\Assembly\GAC_64\fake.dll",
         ] {
             record_file_with_size(
                 &windows.join(tail),
@@ -1693,7 +1719,9 @@ mod tests {
         }
         assert!(files.targets.is_empty() && seen.is_empty());
         assert_eq!(budget, 2);
-        assert!(!TargetKey::file(&windows.join(r"InstallerOther\a.msi")).in_installer_cache());
+        assert!(!TargetKey::file(&windows.join(r"InstallerOther\a.msi")).in_read_only_store());
+        assert!(!TargetKey::file(&windows.join(r"AssemblyOther\a.dll")).in_read_only_store());
+        assert!(!TargetKey::file(&windows.join(r"Temp\assembly\a.dll")).in_read_only_store());
     }
 
     #[test]

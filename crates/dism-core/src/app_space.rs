@@ -43,7 +43,11 @@ pub struct AppSpaceApp {
     pub name: String,
     /// Footprint of this app, including every shared file it references once.
     pub allocated_bytes: Option<u64>,
+    /// Sum of the location rows plus cross_category_bytes.
     pub exclusive_bytes: Option<u64>,
+    /// Exclusive files whose names span multiple categories of this app.
+    /// These are not attributed to any one location.
+    pub cross_category_bytes: Option<u64>,
     pub shared_bytes: Option<u64>,
     pub partial: bool,
     pub rule_ids: Vec<String>,
@@ -109,9 +113,17 @@ fn safe_root(path: &Path) -> bool {
 
 /// Only compiled-in profiles supply scan roots. Callers cannot provide paths.
 pub fn scan_app_space(progress: &ScanProgress) -> Result<AppSpaceReport> {
+    scan_app_space_with_hints(progress, &[])
+}
+
+/// Package names are discovery hints only. Profiles validate them before use.
+pub fn scan_app_space_with_hints(
+    progress: &ScanProgress,
+    package_hints: &[String],
+) -> Result<AppSpaceReport> {
     progress.check()?;
     progress.set_phase(ScanPhase::Walking, None);
-    scan_profiles(profiles::discover(progress)?, progress)
+    scan_profiles(profiles::discover(progress, package_hints)?, progress)
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +146,12 @@ struct LinkedFile {
     locations: Vec<usize>,
 }
 
+#[derive(Clone, Default)]
+struct AppTotals {
+    shared: u64,
+    cross_category: u64,
+}
+
 #[derive(Default)]
 struct Inventory {
     locations: Vec<Location>,
@@ -142,7 +160,7 @@ struct Inventory {
     file_count: usize,
     aliases: usize,
     shared: u64,
-    app_shared: Vec<u64>,
+    app_totals: Vec<AppTotals>,
 }
 
 impl Inventory {
@@ -206,20 +224,7 @@ impl Inventory {
     fn charge(&mut self, ids: &[usize], bytes: u64, incomplete_links: bool) {
         self.file_count += 1;
         let first = &self.locations[ids[0]];
-        if !incomplete_links
-            && ids.iter().all(|&id| {
-                let loc = &self.locations[id];
-                loc.app == first.app && loc.row.category == first.row.category
-            })
-        {
-            // All names belong to one app and category. Attribute the file
-            // once, independent of iteration order or Rayon scheduling.
-            let &id = ids
-                .iter()
-                .min_by_key(|&&id| &self.locations[id].row.path)
-                .unwrap();
-            *self.locations[id].row.allocated_bytes.get_or_insert(0) += bytes;
-        } else {
+        if incomplete_links || ids.iter().any(|&id| self.locations[id].app != first.app) {
             self.shared += bytes;
             for (i, &id) in ids.iter().enumerate() {
                 let app = self.locations[id].app;
@@ -227,9 +232,23 @@ impl Inventory {
                     .iter()
                     .any(|&previous| self.locations[previous].app == app)
                 {
-                    self.app_shared[app] += bytes;
+                    self.app_totals[app].shared += bytes;
                 }
             }
+        } else if ids
+            .iter()
+            .any(|&id| self.locations[id].row.category != first.row.category)
+        {
+            // Every link belongs to this app, but no single category owns it.
+            self.app_totals[first.app].cross_category += bytes;
+        } else {
+            // All names belong to one app and category. Attribute the file
+            // once, independent of iteration order or Rayon scheduling.
+            let &id = ids
+                .iter()
+                .min_by_key(|&&id| &self.locations[id].row.path)
+                .unwrap();
+            *self.locations[id].row.allocated_bytes.get_or_insert(0) += bytes;
         }
     }
 
@@ -272,17 +291,19 @@ impl Inventory {
             });
             let app_partial = profile.partial || locations.iter().any(|r| r.partial);
             partial |= app_partial;
-            let measured = locations
+            let totals = &self.app_totals[index];
+            let exclusive = locations
                 .iter()
                 .filter_map(|r| r.allocated_bytes)
-                .reduce(|a, b| a + b);
-            let shared = self.app_shared[index];
+                .reduce(|a, b| a + b)
+                .map(|bytes| bytes + totals.cross_category);
             apps.push(AppSpaceApp {
                 id: profile.id.to_owned(),
                 name: profile.name.to_owned(),
-                allocated_bytes: measured.map(|bytes| bytes + shared),
-                exclusive_bytes: measured,
-                shared_bytes: measured.map(|_| shared),
+                allocated_bytes: exclusive.map(|bytes| bytes + totals.shared),
+                exclusive_bytes: exclusive,
+                cross_category_bytes: exclusive.map(|_| totals.cross_category),
+                shared_bytes: exclusive.map(|_| totals.shared),
                 partial: app_partial,
                 rule_ids: profile.rule_ids.into_iter().map(str::to_owned).collect(),
                 locations,
@@ -479,7 +500,7 @@ impl Walker<'_> {
 
 fn scan_profiles(mut profiles: Vec<Profile>, progress: &ScanProgress) -> Result<AppSpaceReport> {
     let mut inventory = Inventory {
-        app_shared: vec![0; profiles.len()],
+        app_totals: vec![AppTotals::default(); profiles.len()],
         ..Inventory::default()
     };
     let mut roots: HashMap<FileIdentity, Vec<Claim>> = HashMap::new();

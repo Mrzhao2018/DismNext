@@ -82,6 +82,8 @@ v2.8.2 起，管理员窗口启动或唤回失败时会按失败阶段提供排�
 
 从 v2.8.2 起，Windows Installer 安装缓存和基线缓存（`clean-016`、`clean-060`）只供查看。即使某个 MSI 或 MSP 没有匹配到注册表引用，后续修复、升级或卸载应用时仍可能需要它。未能完整读取目录或注册表时，界面会提示数据不完整。两条规则都不计入清理候选，磁盘分析和查重也会阻止回收系统 Installer 目录中的文件。
 
+从 v2.11.1 起，.NET 程序集清单（`clean-026`）仅供查看。空间分析和查重回收也会保护系统的 assembly 目录及 Microsoft.NET 下的 assembly 目录。
+
 清理扫描进度按目标去重。同一文件被多个规则命中时，即使后续规则还需要核实它是否被占用，也只计一次。
 
 DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面顶部显示进度和实时输出。在同一桌面服务进程内刷新或重开窗口，界面会自动接回正在运行的维护任务。连接短暂中断时会重试查询，避免重复启动操作。服务进程退出后无法续接。
@@ -116,7 +118,9 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 扫描范围限于当前用户和系统的已知应用目录。自定义安装位置、迁移到其他盘的聊天记录等可能遗漏，可在「空间分析」单独查看。遇到无权读取、重解析点、离线文件或无法测量的目录时会跳过或标记缺测。横线表示大小未知，部分结果只统计已测文件。
 
-总量按 NTFS 实际占用统计。跨应用、跨分类或有其他未核实链接的文件单独列入「共享或归属未定」，在总量中只计一次。应用详情中的关联占用包含该应用涉及的共享文件，各应用的关联占用不能直接相加。位置明细只计独占部分，单列的子目录不再计入父目录。**占用量不能直接当作可释放空间**，缓存也可能仍在使用或未达到清理期限。
+从 v2.11.1 起，无法完整列举 WindowsApps 时，会从当前用户的包注册信息中补充包名。也可选择「从 CSV 补充扫描」，本机只提取 WinDirStat CSV 中的包名。扫描只核实已支持产品和发布者在本机固定目录下的实际占用，不采用 CSV 的大小或路径。无法确认完整性时仍显示缺测，不更改目录权限。
+
+总量按 NTFS 实际占用统计。同一应用的硬链接跨多个分类时，只计入该应用独占量一次，单列「应用内跨分类」。跨应用或有其他未核实链接的文件单独列入「共享或归属未定」，在总量中只计一次。应用详情中的关联占用包含该应用涉及的共享文件，各应用的关联占用不能直接相加。位置明细只计独占部分，单列的子目录不再计入父目录。**占用量不能直接当作可释放空间**，缓存也可能仍在使用或未达到清理期限。
 
 ## 应用深度清理
 
@@ -271,7 +275,7 @@ $cli = '.\target\release\dism-cli.exe'
 
 `scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
 
-`app-space --json`、MCP 工具 `dismnext_app_space`（参数 `{}`）和桌面端 `POST /api/scans/start` 提交的 `{"kind":"app_space"}` 使用同一套只读扫描，不接受自定义路径。顶层 `allocated_bytes` 是所有应用的 `exclusive_bytes` 之和加上全局 `shared_bytes`。每个应用的 `allocated_bytes` 包含与它关联的共享量。请检查 `partial` 标记和 `null` 值，分享结果前注意其中的本机路径。
+`app-space --json`、MCP 工具 `dismnext_app_space`（参数 `{}`）和桌面端 `POST /api/scans/start` 提交的 `{"kind":"app_space"}` 使用同一套只读扫描，不接受自定义路径。顶层 `allocated_bytes` 是所有应用的 `exclusive_bytes` 之和加上全局 `shared_bytes`。每个应用的 `allocated_bytes` 包含与它关联的共享量。位置明细加 `cross_category_bytes` 即为该应用的独占量。桌面端可选传 `package_hints` 补充 WindowsApps 包名。请检查 `partial` 标记和 `null` 值，分享结果前注意其中的本机路径。
 
 `components --json` 返回只读开发组件清单。顶层 `allocated_bytes` 为去重后的合计，每项的 `allocated_bytes` 为单独统计的占用，`accounted_bytes` 为该项计入合计的字节数。未知值为 `null`。MCP 可调用 `dismnext_developer_components` 并传入 `{}`。桌面端通过 `POST /api/scans/start` 提交 `{"kind":"developer_components"}` 启动后台任务。
 
@@ -333,5 +337,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.11.0
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.11.1
 ```

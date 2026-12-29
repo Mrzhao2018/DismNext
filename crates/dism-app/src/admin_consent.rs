@@ -264,7 +264,14 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
         }
         "/api/cleanup/execute" if data["dry_run"] == true => return Ok(None),
         "/api/scans/start" => match get("kind")? {
-            "app_space" if data.as_object().is_some_and(|o| o.len() == 1) => return Ok(None),
+            "app_space"
+                if data.as_object().is_some_and(|o| {
+                    o.keys()
+                        .all(|k| matches!(k.as_str(), "kind" | "package_hints"))
+                }) =>
+            {
+                return Ok(None)
+            }
             "developer_components"
             | "windows_apps"
             | "duplicate_files"
@@ -432,6 +439,12 @@ mod tests {
         }
         let path = r"C:\Users\Example\file.txt";
         assert!(check(scans, json!({"kind":"app_space","path":path})).is_err());
+        assert!(check(
+            scans,
+            json!({"kind":"app_space","package_hints":["OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0"]})
+        )
+        .unwrap()
+        .is_none());
         assert!(check("/api/diskmap/advice", json!({"path": path}))
             .unwrap()
             .is_none());

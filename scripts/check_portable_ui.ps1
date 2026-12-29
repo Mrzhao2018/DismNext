@@ -605,6 +605,10 @@ try {
         Test-CleanupReview $baseUrl $scratch $files $start.Environment['LOCALAPPDATA']
         $storage = New-AppSpaceFixture $start $profileDir
         $null = Invoke-CleanupPost "$baseUrl/api/scans/start" @{kind='app_space'; path=$scratch} 400
+        $extra = Invoke-CleanupPost "$baseUrl/api/scans/start" @{
+            kind='app_space'; package_hints=@('OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0')
+        }
+        Assert-AppSpaceInventory (Wait-ScanResult $baseUrl $extra.id 120) $storage
         Test-InventoryClients $baseUrl $Cli $start $storage 'app_space' 'app-space --json' `
             ${function:Assert-AppSpaceInventory}
     }

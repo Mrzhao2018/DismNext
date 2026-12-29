@@ -77,7 +77,7 @@ describe('scoped cleanup', () => {
   const rules = [tool, ordinary, cache, installer].map((rule) => ({ rule }));
 
   it.each([
-    ['clean-016', null], ['clean-060', null],
+    ['clean-016', null], ['clean-060', null], ['clean-026', null], ['assembly', 'BuiltinAssemblyInventory'],
     ['legacy', 'BuiltinInstallerCleanup'], ['baseline', 'BuiltinInstallerBaseline'],
   ] as const)('keeps Installer inventory %s out of old selections, presets and manual scopes', (id, proc) => {
     // Even a stale catalog entry marked L3 and carrying candidates is read-only.
@@ -164,7 +164,7 @@ describe('cleanup review lifecycle', () => {
     const guard = createCleanupReviewGuard(discard);
     const submit = vi.fn(async (ids: string[]) => review('plan', ids));
     await guard.request(['ordinary'], submit);
-    for (const id of ['clean-016', 'clean-060']) {
+    for (const id of ['clean-016', 'clean-060', 'clean-026']) {
       expect(await guard.request(['ordinary', id], submit)).toBeNull();
     }
     expect(submit).toHaveBeenCalledTimes(1);

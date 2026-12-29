@@ -288,6 +288,21 @@ mod tests {
     use anyhow::anyhow;
     use std::fs;
 
+    #[test]
+    fn assembly_copy_is_protected_before_duplicate_comparison() {
+        let target = DuplicateRecycleTarget {
+            path: crate::win_util::windows_dir_or_default()
+                .join(r"assembly\GAC_MSIL\DismNextFixture\fake.dll"),
+            stamp: String::new(),
+        };
+        assert!(matches!(
+            open_verified(&target, FILE_SHARE_READ),
+            Err(DuplicateRecycleOutcome::Skipped {
+                reason: DuplicateSkipReason::Protected
+            })
+        ));
+    }
+
     fn sandbox(label: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("dismnext_recycle_{label}_{}", std::process::id()));

@@ -6,6 +6,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::OnceLock;
 use windows::core::PCWSTR;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
@@ -19,6 +20,18 @@ pub(crate) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 pub(crate) fn windows_dir_or_default() -> PathBuf {
     crate::system_tools::windows_dir().unwrap_or_else(|_| PathBuf::from(r"C:\Windows"))
+}
+
+/// System stores that must stay read-only even for built-in cleanup actions.
+/// The caller supplies a normalized key so file scans can reuse their existing one.
+pub(crate) fn in_read_only_system_store(normalized: &Path) -> bool {
+    static WINDOWS: OnceLock<PathBuf> = OnceLock::new();
+    let windows = WINDOWS.get_or_init(|| normalize_win_path(&windows_dir_or_default()));
+    normalized.strip_prefix(windows).is_ok_and(|relative| {
+        relative.starts_with("installer")
+            || relative.starts_with("assembly")
+            || relative.starts_with(r"microsoft.net\assembly")
+    })
 }
 
 /// Normalizes a Windows path for consistent comparison (`\` separators, ASCII lowercase,

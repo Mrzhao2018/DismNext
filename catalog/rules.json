@@ -1696,60 +1696,52 @@
     {
       "id": "clean-026",
       "name": {
-        "zh": "NET程序集缓存",
-        "en": "NET Assembly Cache"
+        "zh": ".NET 程序集（只读）",
+        "en": ".NET Assemblies (read-only)"
       },
       "group": {
-        "zh": "缓存文件",
-        "en": "Cache Files"
+        "zh": "系统相关",
+        "en": "System"
       },
       "description": {
-        "zh": "NET程序运行过程中产生的机器代码缓存文件，不建议频繁清理此条目。",
-        "en": "Machine code cache created by .NET applications when they are running. It is not recommended to clean this up frequently."
+        "zh": "仅检查 .NET 程序集目录是否存在。共享程序集、本机映像和维护临时文件均保留。",
+        "en": "Checks for .NET assembly directories. Shared assemblies, native images and servicing files are retained."
       },
-      "warning": null,
-      "level": 2,
+      "warning": {
+        "zh": "手动删除可能导致应用无法启动或 .NET 更新失败。",
+        "en": "Manual deletion can prevent applications from starting or .NET updates from completing."
+      },
+      "level": 0,
       "work": null,
       "source": "dismnext-core",
       "scans": [
         {
-          "work": 5,
+          "work": 1,
           "scan_type": null,
           "name_override": null,
           "description_override": null,
           "warning_override": null,
           "applicable": {
-            "type": "True"
+            "type": "Or",
+            "children": [
+              {
+                "type": "FileExist",
+                "file_path": "%SystemRoot%\\assembly",
+                "wow64": null
+              },
+              {
+                "type": "FileExist",
+                "file_path": "%SystemRoot%\\Microsoft.NET\\assembly",
+                "wow64": null
+              }
+            ]
           },
           "named_applicables": {},
           "actions": [
             {
-              "type": "General",
-              "root_path": "%SystemRoot%\\assembly\\NativeImages_v*",
-              "flags": "Directory",
-              "id": null,
-              "queries": [
-                "*"
-              ],
-              "excluded": [
-                "Temp"
-              ]
-            },
-            {
-              "type": "General",
-              "root_path": "%SystemRoot%\\assembly\\temp",
-              "flags": "Directory",
-              "id": null,
-              "queries": [],
-              "excluded": []
-            },
-            {
-              "type": "General",
-              "root_path": "%SystemRoot%\\assembly\\tmp",
-              "flags": "Directory",
-              "id": null,
-              "queries": [],
-              "excluded": []
+              "type": "Custom",
+              "proc_name": "BuiltinAssemblyInventory",
+              "flags": null
             }
           ],
           "rescan": false,
