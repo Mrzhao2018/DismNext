@@ -176,6 +176,15 @@ fn dispatch_tool_call(
     let sys = SystemInfo::collect();
 
     match name {
+        "dismnext_app_space" => {
+            anyhow::ensure!(
+                args.as_object().is_some_and(|o| o.is_empty()),
+                "This inventory takes no arguments"
+            );
+            Ok(serde_json::to_value(crate::app_space::scan_app_space(
+                progress,
+            )?)?)
+        }
         "dismnext_windows_apps" => {
             anyhow::ensure!(
                 args.as_object().is_some_and(|o| o.is_empty()),
@@ -790,7 +799,11 @@ mod tests {
         });
         let resp = handle_mcp_request(&req, &catalog).expect("tools/list returns response");
         let tools = resp["result"]["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 21);
+        assert_eq!(tools.len(), 22);
+        assert!(tools.iter().any(|t| t["name"] == "dismnext_app_space"
+            && t["annotations"]["readOnlyHint"] == true
+            && t["inputSchema"]["properties"] == json!({})
+            && t["inputSchema"]["additionalProperties"] == false));
         assert!(tools
             .iter()
             .any(|t| t["name"] == "dismnext_windows_apps"
@@ -805,6 +818,28 @@ mod tests {
         for t in tools {
             assert!(t["name"].as_str().unwrap().starts_with("dismnext_"));
             assert_eq!(t["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn app_space_rejects_paths_or_operations_from_mcp_clients() {
+        let catalog = test_catalog();
+        for args in [
+            json!({"path":r"C:\other"}),
+            json!({"execute":true}),
+            json!([]),
+            json!(null),
+        ] {
+            let req = json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "dismnext_app_space", "arguments": args }
+            });
+            let response = handle_mcp_request(&req, &catalog).unwrap();
+            assert_eq!(response["result"]["isError"], true);
+            assert!(response["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("takes no arguments"));
         }
     }
 

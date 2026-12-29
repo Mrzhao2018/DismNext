@@ -4,6 +4,7 @@ const navigation = {
   dashboard: { zh: '系统概览', en: 'Dashboard' },
   cleanup: { zh: '空间回收', en: 'Disk cleanup' },
   diskmap: { zh: '空间分析', en: 'Disk analysis' },
+  appspace: { zh: '应用占用', en: 'App storage' },
   drivers: { zh: '驱动管理', en: 'Drivers' },
   features: { zh: '可选功能', en: 'Windows features' },
   optimize: { zh: '系统优化', en: 'Optimization' },

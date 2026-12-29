@@ -264,6 +264,7 @@ fn prompt(path: &str, body: &[u8]) -> Result<Prompt> {
         }
         "/api/cleanup/execute" if data["dry_run"] == true => return Ok(None),
         "/api/scans/start" => match get("kind")? {
+            "app_space" if data.as_object().is_some_and(|o| o.len() == 1) => return Ok(None),
             "developer_components"
             | "windows_apps"
             | "duplicate_files"
@@ -419,6 +420,7 @@ mod tests {
     fn scans_only_bypass_consent_for_known_read_operations() {
         let scans = "/api/scans/start";
         for kind in [
+            "app_space",
             "cleanup_rules",
             "windows_apps",
             "developer_components",
@@ -429,6 +431,7 @@ mod tests {
             assert!(check(scans, json!({"kind":kind})).unwrap().is_none());
         }
         let path = r"C:\Users\Example\file.txt";
+        assert!(check(scans, json!({"kind":"app_space","path":path})).is_err());
         assert!(check("/api/diskmap/advice", json!({"path": path}))
             .unwrap()
             .is_none());

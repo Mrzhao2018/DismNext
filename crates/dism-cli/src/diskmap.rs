@@ -3,7 +3,7 @@ use dism_core::fmt_bytes;
 use std::io::{self, Write};
 
 // Keep paths on one terminal line. JSON retains the original names.
-fn label(text: &str) -> String {
+pub(super) fn label(text: &str) -> String {
     let mut value = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch.is_control() {

@@ -62,6 +62,7 @@ v2.8.2 起，管理员窗口启动或唤回失败时会按失败阶段提供排�
 | --- | --- |
 | 空间回收 | 扫描系统临时文件和应用缓存，按规则预览，查看占用或受保护的文件。支持自定义规则、排除项、Dry Run 和跨规则目标去重。 |
 | 清理历史 | 查看每次清理的预估和实际处理量、系统盘空间变化与缓存再增长，按时间范围导出 Markdown 或 HTML 报告。 |
+| 应用占用 | 按应用汇总安装目录、用户数据、缓存、更新包和运行时的实际磁盘占用。可筛选文件位置，查看相关清理记录并跳转到规则预览。 |
 | 开发环境 | 单独扫描 npm、pnpm、Cargo、pip 和 Go 缓存。每条规则都需要手动勾选，可以先模拟清理并查看影响。 |
 | 开发组件 | 按版本和架构查看 Windows SDK、Python、.NET 和 CUDA / cuDNN 的实际占用，核对安装路径和对应的卸载项。 |
 | WindowsApps | 按包家族汇总应用本体、当前用户数据和更新包，查看并存版本、独占空间、注册状态及依赖。可用 WinDirStat 的 CSV 补充包名。 |
@@ -97,13 +98,25 @@ DISM、SFC、CompactOS 和 Windows 可选功能操作会在后台运行。桌面
 
 从磁盘分析回收普通文件或目录时，确认窗口会核对所选目标并显示当前逻辑大小。自扫描后发生变化的目标需要重新扫描，确认后跳过的项目仍保留在扫描统计中。
 
-切换页面时，空间分析、空间回收和应用卸载管理会保留已加载的结果及正在运行的扫描。主题、语言、文字大小和导航栏折叠偏好会保存在浏览器中，首次使用时主题跟随系统设置。
+切换页面时，空间分析、应用占用、空间回收和应用卸载管理会保留已加载的结果及正在运行的扫描。主题、语言、文字大小和导航栏折叠偏好会保存在浏览器中，首次使用时主题跟随系统设置。
 
 ### 备份与会话归档保护
 
 从 v2.10.1 起，`clean-088` 只检查 Codex 指定临时目录和顶层临时文件，保留最近 7 天的文件以及 `.bak`、`.backup` 备份。`clean-092` 独立列为会话归档规则，仅处理 Codex 的 `archived_sessions` 和 Claude Code 的 `transcripts` 顶层 JSONL 文件。子目录、其他格式和 Claude 的 `file-history` 保留。
 
 归档必须单独选择。勾选它会取消其他选择，执行前还需明确确认永久删除风险。清理历史仅保存统计，无法用于恢复对话。命令行执行该规则时按提示输入 `DELETE ARCHIVES`。MCP 返回 `requires_archive_ack: true` 时，请先向用户说明将永久删除会话，取得明确确认后再将 `acknowledge_archive_loss: true` 与原计划 ID 一同提交。
+
+## 应用空间占用中心
+
+从 v2.11.0 起，打开左侧「应用占用」，点击「扫描应用占用」。也可以按 `Ctrl + K` 搜索应用名。支持 Codex、NVIDIA、微信与企业微信、QQ、Chrome、Edge、VS Code、JetBrains 八组应用。扫描只读取文件信息，可以取消，不读取会话内容。
+
+1. 默认按独占空间排列，可按缓存大小或名称排序。搜索应用名可缩小列表。选择一项后，点击分类可筛选下方位置，点击文件夹图标可在资源管理器中定位。
+2. 「预览规则」保留原有勾选。要清理文件，仍需在「空间回收」中核对具体目标。页面不会推荐清理会话归档。打开「卸载管理」会带入应用名，部分应用也可跳转到 WindowsApps 核对版本。
+3. 详情列出近 30 天相关规则参与清理的次数和缓存再增长。部分规则会匹配多个应用，增长量按整条规则统计。清理或卸载后，重新扫描可更新占用。
+
+扫描范围限于当前用户和系统的已知应用目录。自定义安装位置、迁移到其他盘的聊天记录等可能遗漏，可在「空间分析」单独查看。遇到无权读取、重解析点、离线文件或无法测量的目录时会跳过或标记缺测。横线表示大小未知，部分结果只统计已测文件。
+
+总量按 NTFS 实际占用统计。跨应用、跨分类或有其他未核实链接的文件单独列入「共享或归属未定」，在总量中只计一次。应用详情中的关联占用包含该应用涉及的共享文件，各应用的关联占用不能直接相加。位置明细只计独占部分，单列的子目录不再计入父目录。**占用量不能直接当作可释放空间**，缓存也可能仍在使用或未达到清理期限。
 
 ## 应用深度清理
 
@@ -234,6 +247,8 @@ $cli = '.\target\release\dism-cli.exe'
 & $cli scan
 & $cli scan --developer
 & $cli scan --apps
+& $cli app-space
+& $cli app-space --json
 & $cli components
 & $cli components --json
 & $cli appx inventory
@@ -255,6 +270,8 @@ $cli = '.\target\release\dism-cli.exe'
 `scan --developer --json` 可单独列出六条开发缓存规则。MCP 工具 `dismnext_scan_cleanup` 可传入 `{"scope":"developer"}`，还可以加 `rule_id` 预览其中一条规则。省略范围时仍扫描全部规则。
 
 `scan --apps --json` 返回包含 `rules`、`summary` 和 `inventory` 的对象。MCP 的 `dismnext_scan_cleanup` 传入 `{"scope":"apps"}` 时也会返回只读清单。指定 `rule_id` 只预览该范围内的一条规则。全量和开发缓存的 CLI JSON 保持原有数组格式。
+
+`app-space --json`、MCP 工具 `dismnext_app_space`（参数 `{}`）和桌面端 `POST /api/scans/start` 提交的 `{"kind":"app_space"}` 使用同一套只读扫描，不接受自定义路径。顶层 `allocated_bytes` 是所有应用的 `exclusive_bytes` 之和加上全局 `shared_bytes`。每个应用的 `allocated_bytes` 包含与它关联的共享量。请检查 `partial` 标记和 `null` 值，分享结果前注意其中的本机路径。
 
 `components --json` 返回只读开发组件清单。顶层 `allocated_bytes` 为去重后的合计，每项的 `allocated_bytes` 为单独统计的占用，`accounted_bytes` 为该项计入合计的字节数。未知值为 `null`。MCP 可调用 `dismnext_developer_components` 并传入 `{}`。桌面端通过 `POST /api/scans/start` 提交 `{"kind":"developer_components"}` 启动后台任务。
 
@@ -316,5 +333,5 @@ cargo test --workspace --locked
 
 ```powershell
 .\scripts\package_windows.ps1
-.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.10.1
+.\scripts\check_windows_package.ps1 -PackageDirectory .\target\windows-release\v2.11.0
 ```

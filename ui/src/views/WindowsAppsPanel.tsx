@@ -132,15 +132,23 @@ const categories = {
 const metrics = Object.keys(categories) as (keyof typeof categories)[];
 const groupKey = (g: WindowsAppsGroup) => g.family_name;
 
-function Results({ report, hints, ...actions }: Actions & { report: WindowsAppsReport; hints: number }) {
+type SearchProps = { searchRequest?: { query?: string } | null };
+
+function Results({ report, hints, searchRequest, ...actions }: Actions & SearchProps & { report: WindowsAppsReport; hints: number }) {
   const { lang } = actions;
   const zh = lang === 'zh';
   const styles = useStyles();
   const common = useInventoryStyles();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(searchRequest?.query ?? '');
   const search = useDeferredValue(query);
   const [filter, setFilter] = useState<WindowsAppsFilter>('all');
   const [expanded, setExpanded] = useState<string>();
+  useEffect(() => {
+    if (!searchRequest) return;
+    setQuery(searchRequest.query ?? '');
+    setFilter('all');
+    setExpanded(undefined);
+  }, [searchRequest]);
   const groups = useMemo(() => rankGroups(report.groups, filter, search), [report, filter, search]);
   const counts = useMemo(() => (Object.keys(filters) as WindowsAppsFilter[]).map((id) => ({
     id, count: report.groups.filter((group) => matchesGroup(group, id)).length,
@@ -237,7 +245,7 @@ function Results({ report, hints, ...actions }: Actions & { report: WindowsAppsR
   );
 }
 
-export function WindowsAppsPanel({ stale, ...actions }: Actions & { stale: boolean }) {
+export function WindowsAppsPanel({ stale, searchRequest, ...actions }: Actions & SearchProps & { stale: boolean }) {
   const { lang, blocked } = actions;
   const zh = lang === 'zh';
   const common = useInventoryStyles();
@@ -297,6 +305,9 @@ export function WindowsAppsPanel({ stale, ...actions }: Actions & { stale: boole
         guidance={zh ? '按实测占用排序，横线表示未知。各版本单独统计，独占大小不代表可释放空间。'
           : 'Sorted by usage. A dash means unknown. Exclusive size does not predict space freed.'}
         status={<>
+          {!report && searchRequest?.query && <Text role="status">
+            {zh ? '扫描后将筛选 ' : 'After scanning, filter by '}{searchRequest.query}
+          </Text>}
           {reading ? <div className={common.line}>
             <Spinner size="tiny" /><Text role="status">{zh ? '正在读取 CSV 包名…' : 'Reading CSV hints…'}</Text>
             <Button size="small" onClick={() => reader.current?.abort()}>{zh ? '取消读取' : 'Cancel import'}</Button>
@@ -324,7 +335,7 @@ export function WindowsAppsPanel({ stale, ...actions }: Actions & { stale: boole
           {zh ? '从 CSV 补充扫描' : 'Scan with CSV'}
         </Button>
       </InventoryHeader>
-      {report && <Results {...actions} blocked={blocked || busy} report={report} hints={hints} />}
+      {report && <Results {...actions} searchRequest={searchRequest} blocked={blocked || busy} report={report} hints={hints} />}
     </div>
   );
 }

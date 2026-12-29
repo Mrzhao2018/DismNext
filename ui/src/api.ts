@@ -846,7 +846,37 @@ export interface ScanProgress {
   can_cancel: boolean;
 }
 
+export type SpaceCategory = 'install' | 'data' | 'cache' | 'update' | 'runtime' | 'protected';
+
+export interface AppSpaceLocation {
+  path: string;
+  category: SpaceCategory;
+  allocated_bytes: number | null;
+  partial: boolean;
+}
+
+export interface AppSpaceApp {
+  id: string;
+  name: string;
+  allocated_bytes: number | null;
+  exclusive_bytes: number | null;
+  shared_bytes: number | null;
+  partial: boolean;
+  rule_ids: string[];
+  locations: AppSpaceLocation[];
+}
+
+export interface AppSpaceReport {
+  apps: AppSpaceApp[];
+  allocated_bytes: number | null;
+  shared_bytes: number | null;
+  file_count: number;
+  hard_link_aliases: number;
+  partial: boolean;
+}
+
 export type ScanRequest =
+  | { kind: 'app_space' }
   | { kind: 'disk_analysis'; path: string; max_depth: number; measure_allocation?: boolean; save_history?: boolean }
   | { kind: 'duplicate_files'; path: string; min_size_bytes: number }
   | { kind: 'cleanup_rules'; scope?: CleanupScope }

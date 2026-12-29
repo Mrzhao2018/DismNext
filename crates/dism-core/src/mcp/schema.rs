@@ -12,6 +12,12 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "dismnext_app_space",
+            "description": "Read-only NTFS space inventory for supported local apps. Reports exclusive and shared allocation, local paths, related cleanup rule IDs and partial coverage. Location rows count exclusive bytes. App totals may overlap, so use the deduplicated overall total. These sizes do not predict cleanup savings.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true }
+        }),
+        json!({
             "name": "dismnext_developer_components",
             "description": "Read-only inventory of Windows SDK, Python, .NET, CUDA Toolkit and cuDNN versions. Includes measured NTFS allocation and related Win32 entries. A newer version does not establish that a component can be removed.",
             "inputSchema": {

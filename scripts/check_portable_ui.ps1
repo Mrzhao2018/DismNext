@@ -217,6 +217,7 @@ function Test-DiskHistory([string] $BaseUrl, [string] $Directory, [string] $Hist
 . (Join-Path $PSScriptRoot 'fixtures/application_cleanup.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/developer_components.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/windows_apps.ps1')
+. (Join-Path $PSScriptRoot 'fixtures/app_space.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/updater.ps1')
 . (Join-Path $PSScriptRoot 'fixtures/session_safety.ps1')
 
@@ -487,6 +488,8 @@ try {
         $applicationFixture = New-ApplicationCleanupFixture $start $profileDir $appFixture
         $componentsFixture = New-DeveloperComponentsFixture $start $profileDir
         $windowsAppsFixture = New-WindowsAppsFixture $start $profileDir
+        $start.Environment['ProgramFiles'] = $start.Environment['ProgramW6432']
+        $start.Environment['ProgramFiles(x86)'] = $start.Environment['ProgramW6432']
     }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -600,6 +603,10 @@ try {
         Test-DiskHistory $baseUrl $diskRoot $historyDir $diskFiles
         Test-BackgroundRecycleReview $baseUrl $inputDir
         Test-CleanupReview $baseUrl $scratch $files $start.Environment['LOCALAPPDATA']
+        $storage = New-AppSpaceFixture $start $profileDir
+        $null = Invoke-CleanupPost "$baseUrl/api/scans/start" @{kind='app_space'; path=$scratch} 400
+        Test-InventoryClients $baseUrl $Cli $start $storage 'app_space' 'app-space --json' `
+            ${function:Assert-AppSpaceInventory}
     }
 } finally {
     if ($process) {

@@ -1,3 +1,4 @@
+pub mod app_space;
 pub mod appx;
 pub mod catalog;
 pub mod cleaner;

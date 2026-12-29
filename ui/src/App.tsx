@@ -18,6 +18,7 @@ import { calculateRecommendedBytes, scopeForRule } from './cleanupSelection';
 const SpaceRecycleView = lazy(() =>
   import('./views/SpaceRecycleView').then((m) => ({ default: m.SpaceRecycleView }))
 );
+const AppSpaceView = lazy(() => import('./views/AppSpaceView'));
 const OptimizationView = lazy(() =>
   import('./views/OptimizationView').then((m) => ({ default: m.OptimizationView }))
 );
@@ -96,7 +97,9 @@ const AppShell: React.FC<{
   dark: boolean;
   onToggleTheme: () => void;
 }> = ({ dark, onToggleTheme, size, onSize }) => {
-  const [requestedPanel, setRequestedPanel] = useState<{ mode: 'appx' | 'components' | 'windows_apps' } | null>(null);
+  const [requestedPanel, setRequestedPanel] = useState<{ mode: 'appx' | 'components' | 'windows_apps' | 'win32'; query?: string } | null>(null);
+  const [storageRevision, setStorageRevision] = useState(0);
+  const invalidateStorage = useCallback(() => setStorageRevision((n) => n + 1), []);
   const [lang, setLang] = useState<Lang>(() => storedPreference(LANGUAGE_KEY) === 'en' ? 'en' : 'zh');
   const [tab, setTab] = useState<NavTab>('dashboard');
   const [requestedRule, setRequestedRule] = useState<string | null>(null);
@@ -169,6 +172,14 @@ const AppShell: React.FC<{
     () => cleanupEntries && calculateRecommendedBytes(cleanupEntries, cleanupSummary),
     [cleanupEntries, cleanupSummary]
   );
+
+  const openRule = (id: string) => {
+    const entry = cleanupEntries?.find(({ rule }) => rule.id === id)
+      ?? Object.values(scopedScans).flatMap((scan) => scan.items).find(({ rule }) => rule.id === id);
+    setCleanupScope(entry ? scopeForRule(entry.rule) : 'all');
+    setRequestedRule(id);
+    navigate('cleanup');
+  };
 
   const openDestination = (id: Destination) => {
     if (id === 'developer' || id === 'apps') {
@@ -245,6 +256,7 @@ const AppShell: React.FC<{
                   setScopedScans({});
                 }}
                 onExecuted={async (sys) => {
+                  invalidateStorage();
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev));
                   setCleanupData((prev) => prev && { ...prev, summary: null });
                   setScopedScans({});
@@ -262,6 +274,17 @@ const AppShell: React.FC<{
             </Suspense>
           </div>
         )}
+        {visitedTabs.has('appspace') && (
+          <div hidden={tab !== 'appspace'} style={{ height: '100%' }}>
+            <Suspense fallback={viewLoading}>
+              <AppSpaceView lang={lang} visible={tab === 'appspace'} revision={storageRevision}
+                rules={cleanupEntries} onOpenRule={openRule} onManage={(mode, query) => {
+                  setRequestedPanel({ mode, query });
+                  navigate('appx');
+                }} />
+            </Suspense>
+          </div>
+        )}
         {visitedTabs.has('diskmap') && (
           <div hidden={tab !== 'diskmap'} style={{ height: '100%' }}>
             <Suspense fallback={viewLoading}>
@@ -269,13 +292,7 @@ const AppShell: React.FC<{
                 visible={tab === 'diskmap'}
                 lang={lang}
                 onOpenManager={openDestination}
-                onOpenRule={(id) => {
-                  const entry = cleanupEntries?.find(({ rule }) => rule.id === id)
-                    ?? Object.values(scopedScans).flatMap((scan) => scan.items).find(({ rule }) => rule.id === id);
-                  setCleanupScope(entry ? scopeForRule(entry.rule) : 'all');
-                  setRequestedRule(id);
-                  navigate('cleanup');
-                }}
+                onOpenRule={openRule}
                 onSystemUpdated={(sys) =>
                   setSysPayload((prev) => (prev ? { ...prev, system: sys } : prev))
                 }
@@ -318,7 +335,7 @@ const AppShell: React.FC<{
           )}
           {visitedTabs.has('appx') && (
             <div hidden={tab !== 'appx'} style={{ height: '100%' }}>
-              <AppxView lang={lang} visible={tab === 'appx'} requestedPanel={requestedPanel} />
+              <AppxView lang={lang} visible={tab === 'appx'} requestedPanel={requestedPanel} onStorageChanged={invalidateStorage} />
             </div>
           )}
           {tab === 'cleanup' ? (cleanupEntries === null ? cleanupFeedback(cleanup.error) : null

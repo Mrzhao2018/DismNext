@@ -21,6 +21,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod app_space;
 mod diskmap;
 mod tools;
 
@@ -47,6 +48,11 @@ enum Commands {
     },
     /// Inventory installed Windows SDK, Python, .NET, CUDA and cuDNN versions (read-only)
     Components {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Measure app storage across recognized locations, counting hard links once (read-only)
+    AppSpace {
         #[arg(long)]
         json: bool,
     },
@@ -249,6 +255,16 @@ fn main() -> Result<()> {
     let snap_mgr = SnapshotManager::user_default();
 
     match cli.command {
+        Commands::AppSpace { json } => {
+            let report = dism_core::app_space::scan_app_space(
+                &dism_core::scan_progress::ScanProgress::default(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                app_space::write_report(io::stdout().lock(), &report)?;
+            }
+        }
         Commands::Components { json } => {
             let report = dism_core::components::scan_developer_components(
                 &dism_core::scan_progress::ScanProgress::default(),
@@ -973,6 +989,23 @@ fn fmt_scope(s: &Option<ScopeStatus>) -> String {
 mod tests {
     use super::*;
     use clap::error::ErrorKind;
+
+    #[test]
+    fn app_space_accepts_only_the_output_format() {
+        for json in [true, false] {
+            let mut args = vec!["dism-cli", "app-space"];
+            if json {
+                args.push("--json");
+            }
+            assert!(matches!(
+                Cli::try_parse_from(args).unwrap().command,
+                Commands::AppSpace { json: value } if value == json
+            ));
+        }
+        for arg in [r"C:\other", "--execute", "--path"] {
+            assert!(Cli::try_parse_from(["dism-cli", "app-space", arg]).is_err());
+        }
+    }
 
     #[test]
     fn toggles_require_an_explicit_and_unambiguous_state() {

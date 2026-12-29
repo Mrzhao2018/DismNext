@@ -5,7 +5,7 @@ import {
 } from '@fluentui/react-components';
 import {
   AppsRegular, ArrowRightRegular, BroomRegular, CheckmarkRegular,
-  ChevronDownRegular, ChevronRightRegular, DataPieRegular, DeveloperBoardRegular,
+  ChevronDownRegular, ChevronRightRegular, DataPieRegular, DataBarHorizontalRegular, DeveloperBoardRegular,
   DismissRegular, HistoryRegular, HomeRegular, NavigationRegular, PanelLeftRegular,
   PuzzlePieceRegular, RocketRegular, SearchRegular, SettingsRegular,
   ShieldCheckmarkRegular, ShieldPersonRegular, SlideTextRegular, ToolboxRegular,
@@ -19,7 +19,7 @@ import { textSizes, type TextSize } from './theme';
 import './workspace.css';
 
 const icons = {
-  dashboard: HomeRegular, cleanup: BroomRegular, diskmap: DataPieRegular,
+  dashboard: HomeRegular, cleanup: BroomRegular, diskmap: DataPieRegular, appspace: DataBarHorizontalRegular,
   startup: RocketRegular, appx: AppsRegular, drivers: DeveloperBoardRegular,
   features: PuzzlePieceRegular, optimize: SettingsRegular, snapshots: HistoryRegular,
   rescue: ToolboxRegular,

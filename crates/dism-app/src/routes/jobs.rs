@@ -25,8 +25,13 @@ use std::{
 use tiny_http::Method;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppSpaceRequest {}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ScanRequest {
+    AppSpace(AppSpaceRequest),
     DeveloperComponents,
     WindowsApps {
         #[serde(default)]
@@ -99,6 +104,7 @@ pub(super) fn handle(
                 ScanRequest::DiskAnalysis { .. } => ScanLane::DiskAnalysis,
                 ScanRequest::DuplicateFiles { .. } => ScanLane::Duplicates,
                 ScanRequest::CleanupRules { .. } => ScanLane::CleanupRules,
+                ScanRequest::AppSpace(_) => ScanLane::AppSpace,
                 ScanRequest::DeveloperComponents => ScanLane::DeveloperComponents,
                 ScanRequest::WindowsApps { .. } => ScanLane::WindowsApps,
                 ScanRequest::RecycleReview { .. } | ScanRequest::RecyclePath(_) => {
@@ -107,6 +113,10 @@ pub(super) fn handle(
             };
             let app = Arc::clone(state);
             let id = state.scan_jobs.start(lane, move |progress| match payload {
+                ScanRequest::AppSpace(_) => {
+                    let report = dism_core::app_space::scan_app_space(progress)?;
+                    Ok(serde_json::to_value(report)?)
+                }
                 ScanRequest::WindowsApps { package_hints } => {
                     let report = dism_core::windows_apps::scan_windows_apps(progress, &package_hints)?;
                     Ok(serde_json::to_value(report)?)
@@ -293,6 +303,21 @@ pub(super) fn run_maintenance(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn app_space_only_scans_the_builtin_inventory() {
+        assert!(matches!(
+            serde_json::from_value::<ScanRequest>(json!({"kind":"app_space"})),
+            Ok(ScanRequest::AppSpace(_))
+        ));
+        for payload in [
+            json!({"kind":"app_space","path":r"C:\other"}),
+            json!({"kind":"app_space","package_hints":["other"]}),
+            json!({"kind":"app_space","execute":true}),
+        ] {
+            assert!(serde_json::from_value::<ScanRequest>(payload).is_err());
+        }
+    }
 
     #[test]
     fn maintenance_labels_are_optional_and_do_not_change_the_request() {

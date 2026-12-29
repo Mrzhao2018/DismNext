@@ -53,7 +53,8 @@ import {
 
 interface Props {
   lang: Lang;
-  requestedPanel?: { mode: 'appx' | 'components' | 'windows_apps' } | null;
+  requestedPanel?: { mode: 'appx' | 'components' | 'windows_apps' | 'win32'; query?: string } | null;
+  onStorageChanged?: () => void;
   visible?: boolean;
 }
 
@@ -168,7 +169,7 @@ function validInstallDate(value: string): string {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : '';
 }
 
-export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true }) => {
+export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true, onStorageChanged }) => {
   const styles = useStyles();
   const common = useInventoryStyles();
   const zh = lang === 'zh';
@@ -229,6 +230,10 @@ export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true
   useEffect(() => {
     if (!requestedPanel) return;
     setComponentFilter(null);
+    if (requestedPanel.mode === 'win32') {
+      setExpanded(undefined);
+      setWin32Search(requestedPanel.query ?? '');
+    }
     if (requestedPanel.mode === 'appx') {
       setCat('all');
       setAppxSearch('');
@@ -410,6 +415,7 @@ export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true
     setNotice(null);
     try {
       const status = await api.uninstallWin32App(confirmWin32.id, useQuiet);
+      onStorageChanged?.();
       setConfirmWin32(null);
       invalidateComponents();
       setUninstall(status);
@@ -449,7 +455,10 @@ export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true
     setLeftoverError(null);
     try {
       const { items } = await api.recycleAppLeftovers(targets);
-      if (items.some((item) => item.status === 'recycled')) invalidateComponents();
+      if (items.some((item) => item.status === 'recycled')) {
+        invalidateComponents();
+        onStorageChanged?.();
+      }
       const resolved = new Set(items.filter((item) => item.status !== 'failed').map((item) => item.path));
       setLeftovers((prev) => prev.filter(({ path }) => !resolved.has(path)));
       setSelectedLeftovers(new Set(items.filter((item) => item.status === 'failed').map((item) => item.path)));
@@ -476,6 +485,7 @@ export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true
       invalidateComponents();
       setWindowsAppsRevision((revision) => revision + 1);
       setPackages(res.packages);
+      onStorageChanged?.();
       setNotice(
         lang === 'zh'
           ? `已卸载应用：${pickText(confirmPkg.display_name, lang)}`
@@ -627,6 +637,7 @@ export const AppxView: React.FC<Props> = ({ lang, requestedPanel, visible = true
 
       <div hidden={mode !== 'windows_apps'} className={styles.panel}>
         <WindowsAppsPanel key={windowsAppsRevision} lang={lang} packages={packages}
+          searchRequest={requestedPanel?.mode === 'windows_apps' ? requestedPanel : null}
           onReview={(version) => void reviewWindowsApp(version)}
           stale={windowsAppsRevision > 0}
           blocked={loadingAppx || removingAppx || uninstallBusy || checkingUninstall || launchingUninstall} />
